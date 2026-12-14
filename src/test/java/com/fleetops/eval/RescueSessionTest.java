@@ -156,6 +156,15 @@ class RescueSessionTest {
     }
 
     @Test
+    void aMissionStoppedAfterEveryoneWasRescuedLeavesNobodyToHelp() {
+        say(FLOOD);
+        say("use 6 drones and the spiral pattern");
+        String answer = say("launch, but stop after 90 minutes");
+        assertHas(answer, "stopped early", "All 12 people in the simulation were rescued");
+        assertFalse(answer.contains("still people to help"), answer);
+    }
+
+    @Test
     void aGenerousTimeLimitChangesNothing() {
         say(FLOOD);
         assertHas(say("launch, but stop after 5 hours"), "complete", "before your limit of 300 minutes");

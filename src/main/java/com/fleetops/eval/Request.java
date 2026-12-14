@@ -65,9 +65,9 @@ record Request(
         return new Request(Kind.CORRECTION, report, wishes.change(), correction, wishes.launch(), wishes.stopAfterMinutes(), wishes.topics(), problems, false);
     }
 
-    /** The same wishes for the plan, but nothing is launched. */
+    /** The same wishes for the plan, but nothing is launched. A time limit stays, so the answer can say how to use it. */
     Request withoutLaunch() {
-        return new Request(Kind.INSTRUCTION, "", change, Correction.NONE, false, OptionalDouble.empty(), Set.of(), List.of(), false);
+        return new Request(Kind.INSTRUCTION, "", change, Correction.NONE, false, stopAfterMinutes, Set.of(), List.of(), false);
     }
 
     static Request of(Kind kind) {

@@ -12,9 +12,11 @@ import com.fleetops.ai.LlmRequest;
 import com.fleetops.ai.MockLlmClient;
 import com.fleetops.app.AppContext;
 import com.fleetops.config.AppConfig;
+import com.fleetops.domain.fleet.UnitType;
 import com.fleetops.domain.incident.Incident;
 import com.fleetops.domain.incident.IncidentState;
 import com.fleetops.domain.incident.IncidentType;
+import com.fleetops.domain.incident.Severity;
 import com.fleetops.eval.Request.Kind;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -126,6 +128,58 @@ class CorrectionTest {
         assertNotEquals(Kind.CORRECTION, read(message).kind());
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "The severity is critical | CRITICAL", "Severity: low | LOW", "Update: it's critical, not high | CRITICAL", "Sorry, low, not high | LOW",
+        "Change the severity from high to medium | MODERATE", "Actually it's a low severity flood | LOW", "Correction: the situation is now critical | CRITICAL"
+    })
+    void theSeverityIsRead(String message, Severity severity) {
+        Request r = read(message);
+        assertEquals(Kind.CORRECTION, r.kind());
+        assertEquals(severity, r.correction().severity().orElseThrow());
+        assertEquals(List.of(), r.problems());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"How severe is it?", "Is the severity high?", "What if the severity were critical?", "The water is high"})
+    void otherTalkAboutSeverityIsNotACorrection(String message) {
+        assertNotEquals(Kind.CORRECTION, read(message).kind());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "Update: 30 people, not 12. The bridge is closed. | The bridge is closed", "Update: 30 people, including 5 children | including 5 children",
+        "Update: there are 30 people, and the road is blocked | the road is blocked", "Update: 30 people, and 4 were already rescued | 4 were already rescued",
+        "Update: the area is 10 km wide and there are 30 people | the area is 10 km wide", "The location is wrong. There are 30 people. | The location is wrong",
+        "Update: 30 people with 6 injured | with 6 injured"
+    })
+    void partsThatCannotBeUsedAreNamed(String message, String unused) {
+        Request r = read(message);
+        assertEquals(30, r.correction().people().orElseThrow());
+        assertEquals(1, r.problems().size(), r.problems().toString());
+        assertHas(r.problems().get(0), "\"" + unused + "\"");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Update: there are actually 30 people, not 12", "Sorry, my mistake. There are 30 people in Canmore, Alberta, not 12.", "I was wrong about the number. It's 30 people.",
+            "Actually there are 30 people, not 12. Use 5 drones and 2 helicopters, and the spiral pattern.", "Correction: 1,200 people at 51.1784, -115.5708, and it's a fire, not a flood",
+            "The report is wrong: there are 30 people and the severity is critical."})
+    void nothingIsNamedWhenEverythingWasUsed(String message) {
+        assertEquals(List.of(), read(message).problems());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "Actually it's a fire or an earthquake | more than one type", "Update: it's in Banff or in Jasper | more than one place",
+        "Update: 51.1784, -115.5708 or 52.8737, -118.0814 | more than one pair of coordinates", "Update: the severity is high. The severity is low. | more than one severity",
+        "Correction: the severity is extreme | only know four levels", "Update: the situation is worse than reported | only know four levels"
+    })
+    void unclearDetailsAreNotGuessed(String message, String reason) {
+        Request r = read(message);
+        assertTrue(r.correction().isEmpty(), r.correction().toString());
+        assertHas(r.problems().get(0), reason);
+    }
+
     // ---- before launch -------------------------------------------------------------------------
 
     @Test
@@ -205,10 +259,114 @@ class CorrectionTest {
     }
 
     @Test
-    void earlierChangesToThePlanAreNotLostSilently() {
+    void aNewSeverityUpdatesTheIncidentAndPlansAgain() {
+        say(FLOOD);
+        assertHas(say("Update: it's critical, not high"), "severity from high to critical", "- 4 drones to search", WAITING);
+        assertEquals(Severity.CRITICAL, current().severity());
+        assertHas(current().summary(), "critical severity");
+        assertFalse(current().summary().contains("high"), current().summary());
+        assertHas(say("How severe is it?"), "critical severity");
+        assertHas(say("The severity is low. Launch."), "from critical to low", WAITING, "I did not launch");
+    }
+
+    @Test
+    void theAiCanReadSeverityAndNameWhatItCouldNotUse() {
+        say(FLOOD);
+        aiAnswer = "{\"action\": \"correct\", \"severity\": \"critical\", \"unused\": \"the dam broke\"}";
+        assertHas(say("worst case now, the dam broke"), "from high to critical", "I didn't use this part of your message: \"the dam broke\"", WAITING);
+        aiAnswer = "{\"action\": \"correct\", \"people\": 14, \"unused\": \"invented words\"}";
+        assertFalse(say("fourteen souls in all").contains("invented words"));
+        aiAnswer = "{\"action\": \"correct\", \"people\": 12.5}";
+        assertHas(say("twelve and a half souls"), "must be a whole number", "still waiting");
+    }
+
+    @Test
+    void earlierChangesToThePlanAreAppliedAgain() {
+        say(FLOOD);
+        say("use 5 drones and the spiral pattern");
+        say("no robodogs");
+        assertHas(say("Update: 30 people, not 12"), "I kept your earlier changes: 5 drones, no robodogs, the spiral pattern", "- 5 drones", "spiral pattern",
+                "- no robodogs", WAITING);
+        assertHas(say("The severity is critical"), "I kept your earlier changes: 5 drones", "- 5 drones");
+    }
+
+    @Test
+    void relativeChangesKeepTheNumberTheyGaveAndLimitsStayLimits() {
+        say(FLOOD);
+        say("2 more drones");
+        assertHas(say("The severity is critical"), "I kept your earlier changes: 5 drones", "- 5 drones");
+        say("use at most 3 drones");
+        assertHas(say("The severity is high"), "at most 3 drones", "- 3 drones");
+        assertHas(say("The severity is low"), "at most 3 drones", "- 1 drone ");
+    }
+
+    @Test
+    void aLimitThatAlreadyFitIsRememberedToo() {
+        say(FLOOD);
+        assertHas(say("use at most 3 drones"), "already fits");
+        assertHas(say("The severity is critical"), "I kept your earlier changes: at most 3 drones", "- 3 drones");
+    }
+
+    @Test
+    void newChangesInTheCorrectionComeAfterTheEarlierOnes() {
+        say(FLOOD);
+        say("use 4 drones and 1 helicopter");
+        assertHas(say("Actually there are 22 people. Use 2 more drones."), "I kept your earlier changes: 4 drones, 1 helicopter", "drones from 4 to 6");
+        assertHas(say("Actually there are 23 people. Use 3 helicopters."), "6 drones, 1 helicopter", "Only 2 helicopters are ready; 3 were requested", "- 1 helicopter");
+    }
+
+    private void drain(UnitType type, int units) {
+        session.fleet().units().stream().filter(u -> u.type() == type).limit(units).forEach(u -> u.consumeBattery(80));
+    }
+
+    @Test
+    void aChangeThatNoLongerFitsIsNamedWithTheReasonAndTheOthersStay() {
+        say(FLOOD);
+        say("use 5 drones, 2 helicopters and the spiral pattern");
+        drain(UnitType.DRONE, 2);
+        assertHas(say("Update: 30 people, not 12"), "I kept your earlier changes: 2 helicopters, the spiral pattern", "I couldn't keep 5 drones, so the new plan has 4 drones",
+                "Only 4 drones are ready on the rover; 5 were requested", "- 4 drones", WAITING);
+    }
+
+    @Test
+    void aChangeThatIsRefusedIsNamedWithTheReason() {
+        say(FLOOD);
+        say("use 4 drones and 2 robodogs");
+        drain(UnitType.ROBODOG, 2);
+        assertHas(say("Update: 30 people, not 12"), "I kept your earlier changes: 4 drones", "I couldn't keep 2 robodogs. Only 0 robodogs are ready; 2 were requested", "- 4 drones",
+                "- no robodogs", WAITING);
+    }
+
+    @Test
+    void changesSurviveAPlaceThatCannotBePlanned() {
         say(FLOOD);
         say("use 5 drones");
-        assertHas(say("Update: 30 people, not 12"), "are not part of the new one, so please repeat them");
+        assertHas(say("Correction: the location is -89.9990, 10.0000. Use 1 helicopter."), "could not make a plan", "I'll use your changes (5 drones, 1 helicopter)");
+        assertHas(say("Correction: the location is 51.0884, -115.3479"), "I kept your earlier changes: 5 drones, 1 helicopter", "- 5 drones", "- 1 helicopter");
+    }
+
+    @Test
+    void changesAreDroppedWithACancelledPlanAndNotUsedForAnotherIncident() {
+        say(FLOOD);
+        say("use 5 drones");
+        assertHas(say("cancel"), "The changes you made to it are dropped too");
+        assertHas(say("there are 13 people, not 12"), "- 3 drones");
+        say("use 5 drones");
+        assertHas(say("Wildfire near Jasper, Alberta (52.8737, -118.0814). 5 people are trapped. Severity: high."), "- 3 drones");
+        assertHas(say("there are 6 people, not 5"), "- 3 drones");
+    }
+
+    @Test
+    void aChangeNextToAnUnusableCorrectionIsStillMade() {
+        say(FLOOD);
+        assertHas(say("Update: 900 people are stranded. Use 5 drones. Launch."), "at most 500 people", "drones from 3 to 5", WAITING, "I did not launch");
+        assertEquals(IncidentState.PLANNED, current().state());
+    }
+
+    @Test
+    void aTimeLimitInACorrectionIsNotLostSilently() {
+        say(FLOOD);
+        assertHas(say("Actually 30 people, not 12. Launch, but stop after 60 minutes."), "I did not launch", "launch, but stop after 60 minutes");
     }
 
     @Test
@@ -253,6 +411,16 @@ class CorrectionTest {
     }
 
     @Test
+    void aResentReportCanChangeTheSeverityAndKeepsThePlanChanges() {
+        say(FLOOD);
+        say("use 5 drones");
+        assertHas(say("Flood in Canmore, Alberta (51.0884, -115.3479). 12 people are stranded. Severity: critical."), "severity from high to critical",
+                "I kept your earlier changes: 5 drones", WAITING);
+        assertHas(say("Flood in Canmore, Alberta (51.0884, -115.3479). 12 people are stranded."), "no new number of people, severity or coordinates", "- 5 drones");
+        assertEquals(Severity.CRITICAL, current().severity());
+    }
+
+    @Test
     void aResentReportWithAMarkerIsACorrectionToo() {
         say(FLOOD);
         assertHas(say("Update: Flood in Canmore, Alberta (51.0884, -115.3479). 30 people are stranded."), "from 12 to 30", WAITING);
@@ -287,6 +455,15 @@ class CorrectionTest {
         say("there are 18 people, not 12");
         assertHas(say("And it's a fire, not a flood"), "from 12 to 18", "from flood to fire");
         assertHas(say("make a new plan"), "Fire near Canmore", "18 people");
+    }
+
+    @Test
+    void theNewMissionKeepsTheChangesToThePlan() {
+        say(FLOOD);
+        say("use 5 drones");
+        say("approve");
+        assertHas(say("Actually it was critical, not high, and use 1 helicopter"), "severity from high to critical", "your changes to the plan: 5 drones, 1 helicopter");
+        assertHas(say("yes"), "critical severity", "I kept your earlier changes: 5 drones, 1 helicopter", "- 5 drones", "- 1 helicopter", WAITING);
     }
 
     @Test

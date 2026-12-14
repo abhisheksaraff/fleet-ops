@@ -5,6 +5,7 @@ import com.fleetops.ai.LlmException;
 import com.fleetops.ai.LlmRequest;
 import com.fleetops.domain.geo.GeoPoint;
 import com.fleetops.domain.incident.IncidentType;
+import com.fleetops.domain.incident.Severity;
 import com.fleetops.eval.PlanChange.Amount;
 import com.fleetops.eval.PlanChange.Meaning;
 import com.fleetops.eval.PlanChange.UnitKind;
@@ -26,6 +27,7 @@ import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Works out what a user message asks for. Fixed rules come first; only a message they cannot place is
@@ -189,7 +191,8 @@ final class MessageReader {
     /** Reads a correction of the current incident from the user's own words; quotes and forwarded text do not count. */
     private static Optional<Request> correction(String text, boolean likeAReport) {
         String own = QUOTED.matcher(text.substring(0, forwardedFrom(text))).replaceAll(" ").strip();
-        List<String> statements = sentences(own).stream().filter(s -> s.length() <= MAX_INSTRUCTION_CHARS && !asks(s.toLowerCase(Locale.ROOT))).toList();
+        List<String> all = sentences(own).stream().filter(s -> s.length() > MAX_INSTRUCTION_CHARS || !asks(s.toLowerCase(Locale.ROOT))).toList();
+        List<String> statements = all.stream().filter(s -> s.length() <= MAX_INSTRUCTION_CHARS).toList();
         Set<String> problems = new LinkedHashSet<>();
         Correction found = Correction.read(statements, likeAReport, problems);
         if (found.isEmpty() && problems.isEmpty()) {
@@ -200,7 +203,26 @@ final class MessageReader {
             return Optional.empty(); // "actually, cancel the flood mission"
         }
         problems.addAll(wishes.problems());
+        List<String> unused = new ArrayList<>(found.unusedParts(statements, MessageReader::isInstruction));
+        all.stream().filter(s -> s.length() > MAX_INSTRUCTION_CHARS).forEach(unused::add);
+        if (!unused.isEmpty()) {
+            problems.add(notUsed(unused));
+        }
         return Optional.of(Request.correcting(found, likeAReport ? text : "", wishes, List.copyOf(problems)));
+    }
+
+    private static boolean isInstruction(String text) {
+        Request r = instructions(List.of(text));
+        return r.kind() != Kind.UNCLEAR || text.toLowerCase(Locale.ROOT).matches(".*\\b(drones?|helicopters?|robodogs?|lawnmower|spiral)\\b.*");
+    }
+
+    private static String notUsed(List<String> parts) {
+        String quotes = parts.stream().limit(3).map(p -> "\"" + (p.length() > 100 ? p.substring(0, 100) + "..." : p) + "\"").collect(Collectors.joining(", "));
+        if (parts.stream().allMatch(p -> Correction.onlySaysWrong(p))) {
+            return "You wrote " + quotes + ", but not what is right. Please tell me, and I'll correct it.";
+        }
+        return "I didn't use this part of your message: " + quotes + (parts.size() > 3 ? " and " + (parts.size() - 3) + " more" : "")
+                + ". I can only correct the number of people, the location, the type of incident and the severity.";
     }
 
     private static boolean asks(String s) {
@@ -631,7 +653,7 @@ final class MessageReader {
             only say which action describes it best:
             - report: it describes an emergency with people in danger
             - correct: it states other facts about the incident already reported: how many people are in danger, \
-            where it is, or what kind it is (not a question or a what-if)
+            where it is, what kind it is, or how severe it is (not a question or a what-if)
             - change: it asks for other numbers of units or another search pattern
             - approve: it agrees to the plan
             - cancel: it drops the plan
@@ -645,9 +667,11 @@ final class MessageReader {
              "drones": integer|null, "helicopters": integer|null, "robodogs": integer|null,
              "pattern": "lawnmower"|"spiral"|null,
              "people": integer|null, "type": "flood|famine|fire|earthquake"|null, "place": "place in words"|null,
+             "severity": "low|moderate|high|critical"|null, "unused": "exact words from the message"|null,
              "topic": "help|plan|reason|people|result|time|place|range|fleet|severity|author|safety"|null}
             Give numbers only for "change", only when the message states them, as the total wanted. \
-            Give people, type and place only for "correct", and only what the message states. \
+            Give people, type, place and severity only for "correct", and only what the message states. \
+            Give in "unused" any other fact that a "correct" message states and that fits none of these fields. \
             Give a topic only for "question".
             """;
 
@@ -677,8 +701,19 @@ final class MessageReader {
                         .filter(t -> answer.get("type") instanceof String name && t.name().equalsIgnoreCase(name.strip())).findFirst();
                 Optional<String> place = answer.get("place") instanceof String name && !name.isBlank() && name.length() <= 100
                         ? Optional.of(name.strip()) : Optional.empty();
-                Correction correction = new Correction(people, false, type, Optional.empty(), place);
-                return correction.isEmpty() ? Request.of(Kind.UNCLEAR) : Request.correcting(correction, "", Request.of(Kind.UNCLEAR), List.of());
+                Optional<Severity> severity = Arrays.stream(Severity.values())
+                        .filter(v -> answer.get("severity") instanceof String name && v.name().equalsIgnoreCase(name.strip())).findFirst();
+                Correction correction = new Correction(people, false, type, severity, Optional.empty(), place);
+                List<String> problems = new ArrayList<>();
+                if (people.isEmpty() && answer.get("people") != null) {
+                    problems.add("I couldn't use the number of people you gave. It must be a whole number.");
+                }
+                // Only real words of the user are repeated, never something the AI made up.
+                if (answer.get("unused") instanceof String words && !words.isBlank() && text.contains(words.strip())) {
+                    problems.add(notUsed(List.of(words.strip())));
+                }
+                return correction.isEmpty() && problems.isEmpty() ? Request.of(Kind.UNCLEAR)
+                        : Request.correcting(correction, "", Request.of(Kind.UNCLEAR), problems);
             case "approve":
                 return Request.of(Kind.UNSURE_APPROVAL);
             case "cancel":

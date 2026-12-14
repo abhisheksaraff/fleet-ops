@@ -2,6 +2,7 @@ package com.fleetops.eval;
 
 import com.fleetops.domain.geo.GeoPoint;
 import com.fleetops.domain.incident.IncidentType;
+import com.fleetops.domain.incident.Severity;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
@@ -9,8 +10,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * What a user put right in an earlier report, for example "there are actually 30 people, not 12". It only
@@ -19,9 +24,10 @@ import java.util.regex.Pattern;
  * @param people the number of people, or how many more there are if {@code morePeople}
  * @param place a place in words; it still has to be found on the map unless {@code point} is there too
  */
-record Correction(Optional<Integer> people, boolean morePeople, Optional<IncidentType> type, Optional<GeoPoint> point, Optional<String> place) {
+record Correction(Optional<Integer> people, boolean morePeople, Optional<IncidentType> type, Optional<Severity> severity,
+        Optional<GeoPoint> point, Optional<String> place) {
 
-    static final Correction NONE = new Correction(Optional.empty(), false, Optional.empty(), Optional.empty(), Optional.empty());
+    static final Correction NONE = new Correction(Optional.empty(), false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
 
     private static final List<String> SMALL = List.of("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
             "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen");
@@ -44,15 +50,28 @@ record Correction(Optional<Integer> people, boolean morePeople, Optional<Inciden
             "(January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|"
                     + "Flood\\w*|Fire|Wildfire|Earthquake|Famine|Severity|High|Low|Moderate|Critical|I|We|You|They|It|There)\\b.*");
 
+    private static final String LEVEL = "(low|moderate|medium|high|critical)";
+    /** Words that say something about the severity, but not which of the four levels it is. */
+    private static final String VAGUE = "(severe|extreme|minor|mild|serious|major|catastrophic|worse|(?:more|less) (?:severe|serious|critical)|higher|lower|\\d+)";
+    private static final String ADVERBS = "(?:(?:actually|really|now|only|just|even|much|rated|classed as|a) )*";
+    private static final Pattern SEVERITY = Pattern.compile(
+            "\\bseverity(?: level| rating)?\\s*(?:is|was|should be|must be|has to be|as|to|=|:)?\\s*" + ADVERBS + "(?:" + LEVEL + "|" + VAGUE + ")\\b"
+                    + "|\\b(?:" + LEVEL + "|" + VAGUE + ")[ -]severity\\b");
+    private static final Pattern IT_IS = Pattern.compile(
+            "\\b(?:(?:it|this|(?:the|this) (?:incident|situation|emergency|flood|fire|wildfire|earthquake|famine))(?:'s| is| was| should be)|rate it|rated|raise it to|upgrade it to|downgrade it to|lower it to) "
+                    + ADVERBS + "(?:" + LEVEL + "|" + VAGUE + ")(?=\\s*(?:$|[.,;:!)]|(?:and|but|now|than|not)\\b))");
+    private static final Pattern ANY_LEVEL = Pattern.compile("\\b" + LEVEL + "\\b");
+
     /** The old, wrong value: "not 12", "instead of Banff", "from 12 to". */
     private static final Pattern OLD_VALUE = Pattern.compile(
             "(?:,? ?\\b(?i:not|instead of|rather than)\\b (?:an? |the |in |near |at |just |only )*(?:\\(?-?\\d[\\d.,]*\\d\\s*,\\s*-?\\d+\\.\\d+\\)?|(?i:" + NUMBER + ")(?: (?i:" + PERSON
-                    + "))?|\\p{Lu}[\\p{L}'-]+(?:(?:, | )\\p{Lu}[\\p{L}'-]+){0,3}|(?i:wildfire|fire|flood|earthquake|quake|famine)))"
-                    + "|\\b(?i:from) (?:(?i:" + NUMBER + ")(?: (?i:" + PERSON + "))?|\\p{Lu}[\\p{L}'-]+(?:,? \\p{Lu}[\\p{L}'-]+)*|(?i:an? )?(?i:wildfire|fire|flood|earthquake|famine)) (?=to\\b)");
+                    + "))?|\\p{Lu}[\\p{L}'-]+(?:(?:, | )\\p{Lu}[\\p{L}'-]+){0,3}|(?i:wildfire|fire|flood|earthquake|quake|famine)"
+                    + "|(?i:" + LEVEL + ")(?=\\s*(?:$|[.,;:!)]|severity\\b))(?i: severity)?))"
+                    + "|\\b(?i:from) (?:(?i:" + NUMBER + ")(?: (?i:" + PERSON + "))?|\\p{Lu}[\\p{L}'-]+(?:,? \\p{Lu}[\\p{L}'-]+)*|(?i:an? )?(?i:wildfire|fire|flood|earthquake|famine)|(?i:" + LEVEL + ")) (?=to\\b)");
 
     private static final Pattern MARKER = Pattern.compile(
             "^\\W*(update|updated|correction|corrected|sorry|oops|apologies|my mistake)\\b|\\b(actually|i meant|i made a mistake|was a mistake|is a mistake|i was wrong|is wrong|was wrong|"
-                    + "are wrong|is incorrect|turns? out|should be|in fact|correct(?:ion)? (?:the|to|that|it)|(?:change|update|set|move) the (?:location|place|type|number of people|people))\\b");
+                    + "are wrong|is incorrect|turns? out|should be|in fact|correct(?:ion)? (?:the|to|that|it)|(?:change|update|set|move) the (?:location|place|type|severity|number of people|people))\\b");
     private static final Pattern ANOTHER_INCIDENT = Pattern.compile(
             "\\b(also|another|second|different|separate|new) (an? )?(\\w+ )?(flood\\w*|fire|wildfire|earthquake|quake|famine|incident|report|emergency|disaster|one)\\b|\\balso\\b");
 
@@ -63,7 +82,7 @@ record Correction(Optional<Integer> people, boolean morePeople, Optional<Inciden
     private static final Pattern OTHER_TYPE = Pattern.compile("\\b(landslide|tsunami|hurricane|tornado|avalanche|explosion|mudslide)\\b");
 
     boolean isEmpty() {
-        return people.isEmpty() && type.isEmpty() && point.isEmpty() && place.isEmpty();
+        return people.isEmpty() && type.isEmpty() && severity.isEmpty() && point.isEmpty() && place.isEmpty();
     }
 
     /**
@@ -86,9 +105,10 @@ record Correction(Optional<Integer> people, boolean morePeople, Optional<Inciden
         Set<Integer> more = new LinkedHashSet<>();
         for (String sentence : sentences) {
             String s = PART_OF_THEM.matcher(OLD_VALUE.matcher(sentence).replaceAll(" ").toLowerCase(Locale.ROOT)).replaceAll(" ").replaceAll("\\s+", " ");
-            if (!NOT_ABOUT_THE_REPORT.matcher(s).find()) {
-                readPeople(s, numbers, more, problems);
+            if (NOT_ABOUT_THE_REPORT.matcher(s).find()) { // "30 people, and 4 were already rescued": only leave out the second part
+                s = CLAUSE_END.splitAsStream(s).filter(part -> !NOT_ABOUT_THE_REPORT.matcher(part).find()).collect(Collectors.joining("; "));
             }
+            readPeople(s, numbers, more, problems);
         }
         Optional<Integer> people = Optional.empty();
         boolean isMore = false;
@@ -100,11 +120,13 @@ record Correction(Optional<Integer> people, boolean morePeople, Optional<Inciden
             people = Optional.of(more.iterator().next());
             isMore = true;
         }
-        if (!marked) {
-            return new Correction(people, isMore, Optional.empty(), Optional.empty(), Optional.empty());
+        boolean oldLevel = OLD_VALUE.matcher(text).results().anyMatch(m -> ANY_LEVEL.matcher(m.group().toLowerCase(Locale.ROOT)).find());
+        Optional<Severity> severity = readSeverity(now.toLowerCase(Locale.ROOT), marked, oldLevel, problems);
+        if (!marked && people.isEmpty() && severity.isEmpty()) {
+            return NONE;
         }
         Optional<GeoPoint> point = readPoint(now, problems);
-        return new Correction(people, isMore, readType(now.toLowerCase(Locale.ROOT), problems), point, readPlace(now));
+        return new Correction(people, isMore, readType(now.toLowerCase(Locale.ROOT), problems), severity, point, readPlace(now, problems));
     }
 
     /** The text without the old values, so that the "not" in "not 12" is not taken for "do not". */
@@ -115,6 +137,11 @@ record Correction(Optional<Integer> people, boolean morePeople, Optional<Inciden
     /** True if the text itself says how many people are in danger, so that the number is not just an estimate. */
     static boolean statesPeople(String report) {
         return PEOPLE.matcher(report.toLowerCase(Locale.ROOT)).find();
+    }
+
+    /** True if the text itself names one of the four levels. */
+    static boolean statesSeverity(String report) {
+        return SEVERITY.matcher(report.toLowerCase(Locale.ROOT)).results().anyMatch(m -> ANY_LEVEL.matcher(m.group()).find());
     }
 
     static boolean statesCoordinates(String report) {
@@ -174,12 +201,43 @@ record Correction(Optional<Integer> people, boolean morePeople, Optional<Inciden
         if (found.isEmpty() && OTHER_TYPE.matcher(now).find()) {
             problems.add("I only plan for floods, fires, earthquakes and famines, so I can't change the type of incident to that.");
         }
+        if (found.size() > 1) {
+            problems.add("You named more than one type of incident, so I kept the type as it was. Please give me one: flood, fire, earthquake or famine.");
+        }
+        return found.size() == 1 ? Optional.of(found.iterator().next()) : Optional.empty();
+    }
+
+    private static Optional<Severity> readSeverity(String now, boolean marked, boolean oldLevel, Set<String> problems) {
+        Set<Severity> found = EnumSet.noneOf(Severity.class);
+        boolean vague = false;
+        List<Pattern> patterns = oldLevel ? List.of(SEVERITY, IT_IS, ANY_LEVEL) : marked ? List.of(SEVERITY, IT_IS) : List.of(SEVERITY);
+        for (Pattern pattern : patterns) {
+            Matcher m = pattern.matcher(now);
+            while (m.find()) {
+                Matcher level = ANY_LEVEL.matcher(m.group().replaceAll("(more|less) critical", ""));
+                if (level.find()) {
+                    found.add(level.group(1).equals("medium") ? Severity.MODERATE : Severity.parse(level.group(1)));
+                } else {
+                    vague = true;
+                }
+            }
+        }
+        if (found.size() > 1) {
+            problems.add("You named more than one severity, so I kept it as it was. Please give me one: low, moderate, high or critical.");
+        } else if (found.isEmpty() && vague) {
+            problems.add("I kept the severity as it was, because I only know four levels: low, moderate, high and critical. Which one is it?");
+        }
         return found.size() == 1 ? Optional.of(found.iterator().next()) : Optional.empty();
     }
 
     private static Optional<GeoPoint> readPoint(String now, Set<String> problems) {
         Matcher m = COORDINATES.matcher(now);
         if (!m.find()) {
+            return Optional.empty();
+        }
+        String first = m.group();
+        if (COORDINATES.matcher(now).results().anyMatch(other -> !other.group().strip().equals(first.strip()))) {
+            problems.add("You gave more than one pair of coordinates, so I kept the location as it was. Please give me one.");
             return Optional.empty();
         }
         double lat = Double.parseDouble(m.group(1)) * ("s".equalsIgnoreCase(m.group(2)) ? -1 : 1);
@@ -192,14 +250,101 @@ record Correction(Optional<Integer> people, boolean morePeople, Optional<Inciden
         }
     }
 
-    private static Optional<String> readPlace(String now) {
-        List<String> places = new ArrayList<>();
+    private static Optional<String> readPlace(String now, Set<String> problems) {
+        Set<String> places = new LinkedHashSet<>();
         Matcher m = PLACE.matcher(now);
         while (m.find()) {
             if (!NOT_A_PLACE.matcher(m.group(1)).matches()) {
                 places.add(m.group(1));
             }
         }
+        if (places.size() > 1) {
+            problems.add("You named more than one place (" + String.join("; ", places) + "), so I kept the location as it was. Please give me one.");
+            return Optional.empty();
+        }
         return places.stream().findFirst();
+    }
+
+    // ---- what was not understood ---------------------------------------------------------------
+
+    private static final char USED = '\u0001';
+    private static final List<Pattern> DETAILS = List.of(PEOPLE, PEOPLE_IS, COORDINATES, SEVERITY, IT_IS, OTHER_TYPE, TYPES.get(0), TYPES.get(1), TYPES.get(2), TYPES.get(3));
+    /** Where one statement ends and another begins within a sentence. */
+    private static final Pattern CLAUSE_END = Pattern.compile(
+            "[,;:](?!\\d)|\\s[-–—]\\s|\\s(?=(?:with|including|while|but)\\b)|\\sand\\s(?=(?:the|a|an|it|it's|its|they|we|there|that|some|no|\\d+)\\b)");
+    private static final Pattern SAYS_NOTHING_NEW = Pattern.compile(
+            "\\b(updated?|updates?|correct(?:ion|ed|ing)?|actually|sorry|oops|apologies|please|mistaken?|meant|made|wrong|incorrect|outdated|in fact|turns? out|not|"
+                    + "that|there|these|those|now|just|also|and|but|so|ok|okay|yes|no|thanks|thank|hi|hello|the|a|an|is|are|was|were|be|it|its|it's|i|i'm|we|my|me|you|this|to|of|for|"
+                    + "new|latest|earlier|first|previous|information|info|news|report|message|details?|change|set|only|about|we've|have|just got|got|heard|hear)\\b|[^\\p{L}\\d]+");
+    private static final Pattern IS_WRONG = Pattern.compile("\\b(wrong|mistaken?|incorrect|outdated|not right)\\b");
+
+    /**
+     * The parts of the user's sentences that state something, but nothing this correction or {@code understood}
+     * could use. The answer names them, so that nobody thinks they were taken into account.
+     *
+     * @param understood true for text that is followed in another way, for example "use 5 drones"
+     */
+    List<String> unusedParts(List<String> sentences, Predicate<String> understood) {
+        List<String> unused = new ArrayList<>();
+        for (String sentence : sentences) {
+            if (understood.test(sentence) && CLAUSE_END.split(sentence).length == 1) {
+                continue;
+            }
+            String masked = mask(sentence);
+            int start = 0;
+            Matcher end = CLAUSE_END.matcher(masked);
+            boolean more = true;
+            while (more) {
+                more = end.find();
+                int stop = more ? end.start() : masked.length();
+                String clause = sentence.substring(start, stop).strip();
+                if (!isUsed(clause, masked.substring(start, stop)) && !understood.test(clause)) {
+                    unused.add(clause.replaceAll("[.!\\s]+$", ""));
+                }
+                start = more ? end.end() : stop;
+            }
+        }
+        return unused;
+    }
+
+    /** Covers everything that was read as a detail, without moving the rest of the text. */
+    private static String mask(String sentence) {
+        StringBuilder lower = new StringBuilder(sentence);
+        for (int i = 0; i < lower.length(); i++) {
+            lower.setCharAt(i, Character.toLowerCase(lower.charAt(i))); // keeps the length, unlike String.toLowerCase
+        }
+        StringBuilder masked = new StringBuilder(lower);
+        Consumer<MatchResult> cover = m -> {
+            for (int i = m.start(); i < m.end(); i++) {
+                masked.setCharAt(i, USED);
+            }
+        };
+        OLD_VALUE.matcher(sentence).results().forEach(cover);
+        PLACE.matcher(sentence).results().filter(m -> !NOT_A_PLACE.matcher(m.group(1)).matches()).forEach(cover);
+        DETAILS.forEach(p -> p.matcher(lower).results().forEach(cover));
+        return masked.toString();
+    }
+
+    /** True for "the location is wrong", which names a detail of the report but not its right value. */
+    static boolean onlySaysWrong(String part) {
+        return IS_WRONG.matcher(part.toLowerCase(Locale.ROOT)).find()
+                && part.toLowerCase(Locale.ROOT).matches(".*\\b(number|count|people|location|place|coordinates|position|type|kind|severity|rating)\\b.*");
+    }
+
+    private boolean isUsed(String original, String masked) {
+        String clause = original.toLowerCase(Locale.ROOT);
+        if (PART_OF_THEM.matcher(clause).find() || NOT_ABOUT_THE_REPORT.matcher(clause).find()) {
+            return false;
+        }
+        if (masked.indexOf(USED) >= 0) {
+            return true;
+        }
+        if (IS_WRONG.matcher(clause).find()) {
+            return (!clause.matches(".*\\b(number|count|people)\\b.*") || people.isPresent())
+                    && (!clause.matches(".*\\b(location|place|coordinates|position)\\b.*") || point.isPresent() || place.isPresent())
+                    && (!clause.matches(".*\\b(type|kind)\\b.*") || type.isPresent())
+                    && (!clause.matches(".*\\b(severity|rating)\\b.*") || severity.isPresent());
+        }
+        return SAYS_NOTHING_NEW.matcher(clause).replaceAll("").isEmpty();
     }
 }

@@ -5,9 +5,9 @@ import com.fleetops.debrief.Debrief;
 import com.fleetops.domain.fleet.Carrier;
 import com.fleetops.domain.geo.GeoPoint;
 import com.fleetops.domain.incident.Incident;
+import com.fleetops.domain.incident.Severity;
 import com.fleetops.eval.Request.Topic;
 import com.fleetops.mission.MissionReport;
-import com.fleetops.mission.MissionStatus;
 import com.fleetops.plan.MissionPlan;
 import com.fleetops.plan.PlanCompiler;
 import com.fleetops.plan.PlanningContext;
@@ -49,7 +49,7 @@ final class AnswerWriter {
 
     static String verified(Incident incident) {
         return "The report checks out: \"" + title(incident) + "\" (" + incident.type().keyword() + ", "
-                + incident.severity().name().toLowerCase(Locale.ROOT) + " severity, " + people(incident.estimatedPeople()) + " at risk).";
+                + word(incident.severity()) + " severity, " + people(incident.estimatedPeople()) + " at risk).";
     }
 
     /** What differs between two versions of an incident, for example "people from 12 to 30". */
@@ -58,6 +58,9 @@ final class AnswerWriter {
         difference(changes, "people in danger", before.estimatedPeople(), after.estimatedPeople());
         if (before.type() != after.type()) {
             changes.add("type from " + before.type().keyword() + " to " + after.type().keyword());
+        }
+        if (before.severity() != after.severity()) {
+            changes.add("severity from " + word(before.severity()) + " to " + word(after.severity()));
         }
         GeoPoint from = before.area().center();
         GeoPoint to = after.area().center();
@@ -74,7 +77,7 @@ final class AnswerWriter {
     /** Keeps the title true: a new place or type needs a new title, a new number of people is put into the old one. */
     static String correctedTitle(Incident old, RescueSession.Details now) {
         if (!now.movedFrom(old) && now.type() == old.type()) {
-            return withPeople(old.title(), old.estimatedPeople(), now.people());
+            return updated(old.title(), old, now);
         }
         String type = now.type().name().charAt(0) + now.type().keyword().substring(1);
         Optional<String> place = now.place().or(() -> now.movedFrom(old) ? Optional.empty() : place(old));
@@ -95,13 +98,20 @@ final class AnswerWriter {
 
     /** The old summary, followed by the corrected facts so that nobody reads an outdated number as current. */
     static String correctedSummary(Incident old, RescueSession.Details now) {
-        String earlier = withPeople(CORRECTED.matcher(old.summary()).replaceAll(""), old.estimatedPeople(), now.people());
-        return (earlier + " Corrected later: " + now.type().keyword() + ", " + people(now.people()) + " in danger, at "
+        String earlier = updated(CORRECTED.matcher(old.summary()).replaceAll(""), old, now);
+        return (earlier + " Corrected later: " + now.type().keyword() + ", " + word(now.severity()) + " severity, " + people(now.people()) + " in danger, at "
                 + now.place().or(() -> now.movedFrom(old) ? Optional.empty() : place(old)).map(p -> "[" + p + "] ").orElse("") + point(now.center()) + ".").strip();
     }
 
-    private static String withPeople(String text, int before, int after) {
-        return text.replaceAll("\\b" + before + "(?= (?:\\p{L}+ )?(?:people|persons?|residents|hikers|villagers|survivors)\\b)", String.valueOf(after));
+    /** Puts the corrected number of people and severity into a text about the old incident. */
+    private static String updated(String text, Incident old, RescueSession.Details now) {
+        String before = word(old.severity());
+        return text.replaceAll("\\b" + old.estimatedPeople() + "(?= (?:\\p{L}+ )?(?:people|persons?|residents|hikers|villagers|survivors)\\b)", String.valueOf(now.people()))
+                .replaceAll("(?i)(?<=\\bseverity: ?|\\bseverity )" + before + "\\b|\\b" + before + "(?= severity\\b)", word(now.severity()));
+    }
+
+    static String word(Severity severity) {
+        return severity.name().toLowerCase(Locale.ROOT);
     }
 
     /** True if the incident is already known to be at this place. */
@@ -111,7 +121,7 @@ final class AnswerWriter {
 
     static String newMission(Incident incident) {
         return "Here is a plan for a new mission: \"" + title(incident) + "\" (" + incident.type().keyword() + ", "
-                + incident.severity().name().toLowerCase(Locale.ROOT) + " severity, " + people(incident.estimatedPeople()) + " at risk).";
+                + word(incident.severity()) + " severity, " + people(incident.estimatedPeople()) + " at risk).";
     }
 
     static String rejected(String reason) {
@@ -237,7 +247,7 @@ final class AnswerWriter {
             }
         }
         text.append('\n').append(debrief(debrief));
-        if (report.status() != MissionStatus.COMPLETED) {
+        if (report.rescued() < report.people()) {
             text.append("\n\nThere are still people to help. Say \"make a new plan\" to send the fleet again.");
         }
         return text.toString();
@@ -298,7 +308,7 @@ final class AnswerWriter {
                 yield String.format(Locale.ROOT, "\"%s\" is at %.4f, %.4f. The search area is %.0f by %.0f km.", title(i), c.lat(), c.lon(),
                         i.area().sideKm(), i.area().sideKm());
             }
-            case SEVERITY -> "\"" + title(i) + "\" is rated " + i.severity().name().toLowerCase(Locale.ROOT) + " severity.";
+            case SEVERITY -> "\"" + title(i) + "\" is rated " + word(i.severity()) + " severity.";
             case RESULT -> f.report() == null ? "No mission has been launched for \"" + title(i) + "\" yet, so there is no result."
                     : outcome(f.report()) + missing(f.report()) + (ABOUT_DEBRIEF.matcher(question).find() ? "\n" + debrief(f.debrief()) : "");
             case TIME -> time(f);
