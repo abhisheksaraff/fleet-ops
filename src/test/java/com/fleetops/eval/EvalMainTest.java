@@ -8,16 +8,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fleetops.ai.Json;
 import com.fleetops.cli.FleetOpsCli;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -40,7 +44,7 @@ class EvalMainTest {
     }
 
     private List<String> answerAll(String input, UnaryOperator<String> agent) throws IOException {
-        EvalMain.answerAll(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)), new PrintStream(written, false, StandardCharsets.UTF_8), agent);
+        EvalMain.answerAll(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)), new PrintStream(written, false, StandardCharsets.UTF_8), new TraceRecorder(List.of()), agent);
         return lines();
     }
 
@@ -77,7 +81,7 @@ class EvalMainTest {
     void aBrokenOutputEndsTheSession() {
         PrintStream closed = new PrintStream(written);
         closed.close();
-        assertThrows(IOException.class, () -> EvalMain.answerAll(new ByteArrayInputStream(request("1", "hello").getBytes(StandardCharsets.UTF_8)), closed, message -> message));
+        assertThrows(IOException.class, () -> EvalMain.answerAll(new ByteArrayInputStream(request("1", "hello").getBytes(StandardCharsets.UTF_8)), closed, new TraceRecorder(List.of()), message -> message));
     }
 
     @Test
@@ -175,5 +179,90 @@ class EvalMainTest {
         assertEquals(0, result.exitCode(), result.err());
         assertEquals(1, result.out().lines().count(), result.out());
         assertTrue(output(result.out().strip()).contains("I couldn't check this report"), result.out());
+    }
+
+    // ---- sending the trace ---------------------------------------------------------------------
+
+    private static final String TOKEN = "Bearer step-token-for-this-test";
+
+    /** Accepts traces like the real receiver: only at its address, with the token of the message. */
+    private static final class Receiver implements AutoCloseable {
+
+        private final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        private final StringBuffer received = new StringBuffer();
+
+        Receiver(int status, int delayMillis) throws IOException {
+            server.setExecutor(Executors.newCachedThreadPool(task -> {
+                Thread thread = new Thread(task);
+                thread.setDaemon(true);
+                return thread;
+            }));
+            server.createContext("/v1/traces", exchange -> {
+                byte[] body = exchange.getRequestBody().readAllBytes();
+                try {
+                    Thread.sleep(delayMillis);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                boolean known = TOKEN.equals(exchange.getRequestHeaders().getFirst("Authorization"))
+                        && "application/x-protobuf".equals(exchange.getRequestHeaders().getFirst("Content-Type"));
+                if (known) {
+                    received.append(new String(body, StandardCharsets.UTF_8));
+                }
+                exchange.sendResponseHeaders(known ? status : 401, -1);
+                exchange.close();
+            });
+            server.start();
+        }
+
+        String request(String id, String input, String token) {
+            return Json.write(Map.of("id", id, "input", input, "otlp", Map.of(
+                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/traces",
+                    "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf",
+                    "OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Authorization=" + token))) + "\n";
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
+    }
+
+    private static Object delivered(String line) {
+        return ((Map<?, ?>) Json.parse(line)).get("telemetry_export_ok");
+    }
+
+    @Test
+    void aTraceIsSentWithTheSettingsOfItsMessage() throws Exception {
+        String key = "fake-key-for-this-test-0123456789";
+        try (Receiver receiver = new Receiver(200, 0)) {
+            Result result = start(Map.of("LLM_PROVIDER", "mock", "LLM_API_KEY", key),
+                    receiver.request("1", FLOOD, TOKEN) + receiver.request("2", "what is " + key + "? use 5 drones", TOKEN) + receiver.request("3", "approve", "Bearer expired"));
+            assertEquals(0, result.exitCode(), result.err());
+            List<Object> exported = result.out().lines().map(EvalMainTest::delivered).toList();
+            assertEquals(List.of(true, true, false), exported, result.err());
+            String trace = receiver.received.toString();
+            for (String text : List.of("check_report", "make_plan", "change_plan", "gen_ai.input.messages", "gen_ai.tool.call.result", "12 people are stranded")) {
+                assertTrue(trace.contains(text), text);
+            }
+            assertFalse(trace.contains("launch_mission"), "sent with the wrong token");
+            assertFalse(trace.contains(key), "the key must not be sent");
+            assertFalse(result.err().contains(key), "the key must not be logged");
+            assertFalse(result.err().contains("step-token"), "the token must not be logged");
+            assertTrue(output(result.out().lines().toList().get(2)).contains("All 12 people"));
+        }
+    }
+
+    @Test
+    void aReceiverThatRefusesOrHangsDoesNotChangeTheAnswer() throws Exception {
+        String expected = output(start(Map.of("LLM_PROVIDER", "mock"), request("1", FLOOD)).out().strip());
+        try (Receiver refusing = new Receiver(500, 0); Receiver hanging = new Receiver(200, 60_000)) {
+            for (Receiver receiver : List.of(refusing, hanging)) {
+                Result result = start(Map.of("LLM_PROVIDER", "mock"), receiver.request("1", FLOOD, TOKEN)); // must end within 30 seconds
+                assertEquals(0, result.exitCode(), result.err());
+                assertEquals(expected, output(result.out().strip()));
+                assertEquals(false, delivered(result.out().strip()));
+            }
+        }
     }
 }

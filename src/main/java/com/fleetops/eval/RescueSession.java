@@ -27,7 +27,9 @@ import com.fleetops.safety.SafetyPolicy;
 import com.fleetops.strategy.SearchStrategy;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
@@ -51,6 +53,7 @@ public final class RescueSession {
 
     private final AppContext app;
     private final MessageReader reader;
+    private final ActionLog log;
 
     private SimulationRig rig;
     private Incident incident;
@@ -69,7 +72,13 @@ public final class RescueSession {
 
     /** @param app supplies the AI, the planner and the incident store; the caller closes it */
     public RescueSession(AppContext app) {
+        this(app, ActionLog.NONE);
+    }
+
+    /** @param log gets told about every action */
+    RescueSession(AppContext app, ActionLog log) {
         this.app = Objects.requireNonNull(app, "app");
+        this.log = Objects.requireNonNull(log, "log");
         this.reader = new MessageReader(app.llm());
     }
 
@@ -122,7 +131,8 @@ public final class RescueSession {
         if (tasks.isEmpty()) {
             return AnswerWriter.WHAT_I_DO + reminder();
         }
-        TaskReports.Submission result = TaskReports.submit(app.intelligence(), app.repository(), tasks.get(0), app.clock().instant());
+        TaskReports.Submission result = log.record("check_report", Map.of("report", tasks.get(0)),
+                () -> TaskReports.submit(app.intelligence(), app.repository(), tasks.get(0), app.clock().instant()), RescueSession::facts);
         String others = tasks.size() == 1 ? ""
                 : "\n\nYour message held " + tasks.size() + " reports. I work on one incident at a time, so I only handled the first. Please send the others one by one.";
         String answer = switch (result.status()) {
@@ -191,7 +201,7 @@ public final class RescueSession {
             return "";
         }
         String title = AnswerWriter.title(plan.incident());
-        rig.control().cancelPlan(plan);
+        cancelPlan();
         plan = null;
         return "I cancelled the plan for \"" + title + "\", which was never launched, and switched to the new report.\n\n";
     }
@@ -297,7 +307,7 @@ public final class RescueSession {
     /** Stores the corrected incident. An unfinished old one is removed; a finished one stays as a record of its mission. */
     private Incident replace(Incident old, Incident corrected) {
         if (plan != null && plan.incident() == old) {
-            rig.control().cancelPlan(plan);
+            cancelPlan();
             plan = null;
         }
         if (old.isActive()) {
@@ -349,7 +359,7 @@ public final class RescueSession {
         String moved;
         try {
             moved = placeFleet(next);
-            plan = rig.control().plan(next);
+            plan = log.record("make_plan", facts(next), () -> rig.control().plan(next), RescueSession::facts);
         } catch (PlanningException | IllegalArgumentException e) {
             // IllegalArgumentException: the map has no room for the search area, for example at a pole.
             wishes = earlier.plus(request.change());
@@ -387,7 +397,7 @@ public final class RescueSession {
                 continue;
             }
             try {
-                plan = rig.control().revise(before, target.drones(), target.pattern(), target.helicopters(), target.robodogs());
+                plan = revise(before, target);
             } catch (PlanningException e) {
                 problems.add("I couldn't keep " + one.describe() + ". " + AnswerWriter.plain(e.getMessage()));
                 continue;
@@ -419,6 +429,16 @@ public final class RescueSession {
         boolean matches(ResponseDecision d) {
             return drones == d.drones() && helicopters == d.helicopters() && robodogs == d.robodogs() && pattern.name().equals(d.strategy().name());
         }
+    }
+
+    private MissionPlan revise(MissionPlan before, Target target) {
+        Map<String, Object> wanted = new LinkedHashMap<>();
+        wanted.put("drones", target.drones());
+        wanted.put("helicopters", target.helicopters());
+        wanted.put("robodogs", target.robodogs());
+        wanted.put("pattern", target.pattern().name());
+        return log.record("change_plan", wanted,
+                () -> rig.control().revise(before, target.drones(), target.pattern(), target.helicopters(), target.robodogs()), RescueSession::facts);
     }
 
     private Target target(PlanChange change) {
@@ -496,7 +516,7 @@ public final class RescueSession {
         }
         MissionPlan before = plan;
         try {
-            plan = rig.control().revise(before, target.drones(), target.pattern(), target.helicopters(), target.robodogs());
+            plan = revise(before, target);
         } catch (PlanningException e) {
             answer.add("I can't make that change. " + AnswerWriter.plain(e.getMessage()) + " The plan stays as it was.");
             return false;
@@ -513,30 +533,48 @@ public final class RescueSession {
     }
 
     private String launch(OptionalDouble stopAfterMinutes) {
-        MissionControl control = rig.control();
-        Mission mission;
+        Map<String, Object> order = facts(plan);
+        stopAfterMinutes.ifPresent(minutes -> order.put("stop_after_minutes", minutes));
+        Flight flight;
         try {
-            mission = control.launch(plan);
+            flight = log.record("launch_mission", order, () -> fly(stopAfterMinutes), f -> facts(f.report()));
         } catch (MissionException e) {
             return "I could not launch the mission. " + AnswerWriter.plain(e.getMessage());
         }
         plan = null;
+        report = flight.report();
+        debrief = app.debriefer().debrief(report);
+        return AnswerWriter.result(report, debrief, stopAfterMinutes, flight.stopped());
+    }
+
+    /** @param stopped true if the mission was still going on when the user's time limit was reached */
+    private record Flight(MissionReport report, boolean stopped) {}
+
+    /** Simulates the mission until every unit is back. */
+    private Flight fly(OptionalDouble stopAfterMinutes) {
+        MissionControl control = rig.control();
+        Mission mission = control.launch(plan);
         boolean stopped = false;
         if (stopAfterMinutes.isPresent()) {
             control.runUntilSettled(Math.min(MAX_SECONDS, Math.round(stopAfterMinutes.getAsDouble() * 60)));
             if (!mission.isFinished()) {
                 stopped = true;
-                control.abort(mission, "stopped after " + AnswerWriter.minutes(stopAfterMinutes.getAsDouble()) + ", as requested");
+                abort(mission, "stopped after " + AnswerWriter.minutes(stopAfterMinutes.getAsDouble()) + ", as requested");
             }
         }
         control.runUntilSettled(MAX_SECONDS);
         if (!mission.isFinished()) {
-            control.abort(mission, "the mission took too long");
+            abort(mission, "the mission took too long");
             control.runUntilSettled(MAX_SECONDS);
         }
-        report = mission.report().orElseThrow(() -> new IllegalStateException("The mission did not end"));
-        debrief = app.debriefer().debrief(report);
-        return AnswerWriter.result(report, debrief, stopAfterMinutes, stopped);
+        return new Flight(mission.report().orElseThrow(() -> new IllegalStateException("The mission did not end")), stopped);
+    }
+
+    private void abort(Mission mission, String reason) {
+        log.record("abort_mission", Map.of("reason", reason), () -> {
+            rig.control().abort(mission, reason);
+            return mission;
+        }, aborted -> Map.of("status", "stopped, the units are returning to base"));
     }
 
     // ---- cancelling ----------------------------------------------------------------------------
@@ -550,12 +588,69 @@ public final class RescueSession {
                     : "The mission is already over, so there is nothing left to " + (abort ? "stop" : "cancel") + ". "
                             + AnswerWriter.outcome(report);
         }
-        rig.control().cancelPlan(plan);
+        cancelPlan();
         plan = null;
         boolean hadChanges = !wishes.isEmpty();
         wishes = PlanChange.NONE;
         return (abort ? "No mission was running yet, so I cancelled the plan instead. " : "I cancelled the plan. ")
                 + (hadChanges ? "The changes you made to it are dropped too. " : "") + "Nothing was launched. \"" + AnswerWriter.title(incident) + "\" still needs help: say \"make a new plan\" to plan it again, or send another report.";
+    }
+
+    /** Drops the waiting plan. */
+    private void cancelPlan() {
+        MissionPlan dropped = plan;
+        log.record("cancel_plan", Map.of("incident", dropped.incident().title()), () -> {
+            rig.control().cancelPlan(dropped);
+            return dropped.incident();
+        }, incident -> Map.of("status", "cancelled", "incident_state", incident.state().name()));
+    }
+
+    // ---- what the action log gets ---------------------------------------------------------------
+
+    private static Map<String, Object> facts(TaskReports.Submission checked) {
+        Map<String, Object> facts = new LinkedHashMap<>();
+        facts.put("status", checked.status().name());
+        // After a failure the reason is a technical message of the AI service, which belongs in the program's own log.
+        if (checked.status() != TaskReports.Submission.Status.FAILED) {
+            facts.put("reason", checked.reason());
+        }
+        checked.incident().ifPresent(i -> facts.put("incident", facts(i)));
+        return facts;
+    }
+
+    private static Map<String, Object> facts(Incident i) {
+        Map<String, Object> facts = new LinkedHashMap<>();
+        facts.put("title", i.title());
+        facts.put("type", i.type().keyword());
+        facts.put("severity", AnswerWriter.word(i.severity()));
+        facts.put("people", i.estimatedPeople());
+        facts.put("latitude", i.area().center().lat());
+        facts.put("longitude", i.area().center().lon());
+        facts.put("radius_km", i.area().radiusKm());
+        return facts;
+    }
+
+    private static Map<String, Object> facts(MissionPlan p) {
+        Map<String, Object> facts = new LinkedHashMap<>();
+        facts.put("incident", p.incident().title());
+        facts.put("drones", p.decision().drones());
+        facts.put("helicopters", p.decision().helicopters());
+        facts.put("robodogs", p.decision().robodogs());
+        facts.put("pattern", p.decision().strategy().name());
+        facts.put("planned_by", p.decision().plannedBy());
+        facts.put("notes", p.notes());
+        return facts;
+    }
+
+    private static Map<String, Object> facts(MissionReport r) {
+        Map<String, Object> facts = new LinkedHashMap<>();
+        facts.put("status", r.status().name());
+        facts.put("people", r.people());
+        facts.put("rescued", r.rescued());
+        facts.put("found_not_rescued", r.foundNotRescued());
+        facts.put("not_found", r.notFound());
+        facts.put("simulated_minutes", Math.round(r.seconds() / 60));
+        return facts;
     }
 
     // ---- where the conversation stands ---------------------------------------------------------

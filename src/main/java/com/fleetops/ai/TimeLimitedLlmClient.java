@@ -52,6 +52,11 @@ public final class TimeLimitedLlmClient implements LlmClient {
         messageStart = nanoTime.getAsLong();
     }
 
+    /** False once a message has taken so long that {@link #complete} refuses without asking the AI. */
+    public boolean hasTime() {
+        return nanoTime.getAsLong() - messageStart < lastStart.toNanos();
+    }
+
     @Override
     public String name() {
         return delegate.name();
@@ -60,7 +65,7 @@ public final class TimeLimitedLlmClient implements LlmClient {
     @Override
     public String complete(LlmRequest request) {
         Objects.requireNonNull(request, "request");
-        if (nanoTime.getAsLong() - messageStart >= lastStart.toNanos()) {
+        if (!hasTime()) {
             throw new LlmException("No time left for another AI request for this message", false);
         }
         Future<String> answer = workers.submit(() -> delegate.complete(request));

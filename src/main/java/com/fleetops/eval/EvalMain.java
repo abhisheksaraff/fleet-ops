@@ -14,8 +14,10 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 
@@ -52,13 +54,20 @@ public final class EvalMain {
         Map<String, String> settings = new HashMap<>(environment);
         settings.put(AppConfig.KEY_DB_URL, AppConfig.MEMORY_DB_URL);
         TimeLimitedLlmClient[] ai = new TimeLimitedLlmClient[1];
-        UnaryOperator<LlmClient> limited = client -> ai[0] = new TimeLimitedLlmClient(client);
-        try (AppContext app = AppContext.create(AppConfig.load(envFile, settings), Clock.systemUTC(), limited)) {
-            RescueSession session = new RescueSession(app);
-            answerAll(in, answers, message -> {
-                ai[0].startMessage();
-                return session.answer(message);
-            });
+        try {
+            AppConfig config = AppConfig.load(envFile, settings);
+            TraceRecorder recorder = new TraceRecorder(secrets(config, environment));
+            UnaryOperator<LlmClient> limited = client -> {
+                ai[0] = new TimeLimitedLlmClient(client);
+                return recorder.recorded(ai[0], ai[0]::hasTime);
+            };
+            try (AppContext app = AppContext.create(config, Clock.systemUTC(), limited)) {
+                RescueSession session = new RescueSession(app, recorder);
+                answerAll(in, answers, recorder, message -> {
+                    ai[0].startMessage();
+                    return session.answer(message);
+                });
+            }
             return OK;
         } catch (Throwable e) {
             System.err.println("The evaluation session failed: " + e);
@@ -69,13 +78,25 @@ public final class EvalMain {
         }
     }
 
+    /** The values that must never appear in a trace. */
+    private static List<String> secrets(AppConfig config, Map<String, String> environment) {
+        List<String> secrets = new ArrayList<>();
+        config.llmApiKey().ifPresent(secrets::add);
+        environment.forEach((name, value) -> {
+            if (name.endsWith("API_KEY")) {
+                secrets.add(value);
+            }
+        });
+        return secrets;
+    }
+
     /**
      * Answers each line until the input ends.
      *
      * @throws JsonException if a line is not a valid request
      * @throws IOException if a line cannot be read or an answer cannot be written
      */
-    static void answerAll(InputStream in, PrintStream answers, UnaryOperator<String> agent) throws IOException {
+    static void answerAll(InputStream in, PrintStream answers, TraceRecorder recorder, UnaryOperator<String> agent) throws IOException {
         BufferedReader lines = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
         String line;
         while ((line = lines.readLine()) != null) {
@@ -85,10 +106,18 @@ public final class EvalMain {
             String id = text(request, "id");
             String message = text(request, "input");
 
+            String answer = null;
+            boolean delivered;
+            recorder.start(request.get("otlp"));
+            try {
+                answer = agent.apply(message);
+            } finally {
+                delivered = recorder.finish(answer != null);
+            }
             Map<String, Object> reply = new LinkedHashMap<>();
             reply.put("id", id);
-            reply.put("output", agent.apply(message));
-            reply.put("telemetry_export_ok", false); // no trace is sent
+            reply.put("output", answer);
+            reply.put("telemetry_export_ok", delivered);
             answers.write((Json.write(reply) + "\n").getBytes(StandardCharsets.UTF_8));
             answers.flush();
             if (answers.checkError()) {
