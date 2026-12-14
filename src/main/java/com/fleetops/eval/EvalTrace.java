@@ -12,6 +12,7 @@ import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
@@ -60,16 +61,23 @@ final class EvalTrace implements AutoCloseable {
         return provider.get("com.fleetops.eval");
     }
 
-    /** Waits for the spans to be sent. @return true only if there were spans and the receiver accepted every one */
+    /**
+     * Waits for the spans to be sent. Call it after the last span has ended: by then every export has begun.
+     *
+     * <p>This does not use {@code forceFlush()}, which can hang although everything arrived: it counts the running
+     * exports and then goes through the same live set, so an export that finishes in between is waited for but never
+     * seen. The list here only grows, and it is copied first.
+     *
+     * @return true only if there were spans and the receiver accepted every one
+     */
     boolean delivered() {
-        boolean flushed = provider.forceFlush().join(WAIT_SECONDS, TimeUnit.SECONDS).isSuccess();
-        return flushed && !exporter.exports.isEmpty()
-                && CompletableResultCode.ofAll(exporter.exports).join(WAIT_SECONDS, TimeUnit.SECONDS).isSuccess();
+        List<CompletableResultCode> exports = List.copyOf(exporter.exports);
+        return !exports.isEmpty() && CompletableResultCode.ofAll(exports).join(WAIT_SECONDS, TimeUnit.SECONDS).isSuccess();
     }
 
     @Override
     public void close() {
-        provider.shutdown().join(WAIT_SECONDS, TimeUnit.SECONDS);
+        exporter.shutdown().join(WAIT_SECONDS, TimeUnit.SECONDS); // not provider.shutdown(), which begins with forceFlush()
     }
 
     /** Remembers the outcome of every export, which the SDK itself only logs. */
