@@ -182,7 +182,10 @@ public final class IntelligenceService {
         String message = cause.getMessage() == null ? cause.toString() : cause.getMessage();
         if (count >= settings.maxAnalysisFailures()) {
             failures.remove(item.key());
-            return reject(item, "analysis failed " + count + " times, giving up: " + message);
+            // The report itself was never judged, so this is a failure and not a rejection. It is still logged, so scans skip it.
+            String reason = "analysis failed " + count + " times, giving up: " + message;
+            reviewLog.add(item, reason, clock.instant());
+            return new IngestOutcome(item, IngestOutcome.Status.FAILED, Optional.empty(), reason);
         }
         return new IngestOutcome(item, IngestOutcome.Status.FAILED, Optional.empty(),
                 "analysis failed (attempt " + count + " of " + settings.maxAnalysisFailures() + "): " + message);

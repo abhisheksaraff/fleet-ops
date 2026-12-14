@@ -395,6 +395,8 @@ public final class MissionControl {
             notes.add(zone.hiddenCount() + " people were never found.");
         }
 
+        notSimulated(zone).ifPresent(notes::add);
+
         try {
             if (status == MissionStatus.COMPLETED) {
                 incident.complete();
@@ -438,6 +440,23 @@ public final class MissionControl {
     }
 
     // ---- helpers -------------------------------------------------------------------------------
+
+    /** How many of the people in a report the simulation covers (there is an upper limit). */
+    public int simulatedPeople(Incident incident) {
+        return spawner.countFor(incident);
+    }
+
+    /** A note for a report that mentions more people than the simulation covers, so nobody is left out silently. */
+    private static Optional<String> notSimulated(IncidentZone zone) {
+        int reported = zone.incident().estimatedPeople();
+        int covered = zone.totalCount();
+        if (reported <= covered) {
+            return Optional.empty();
+        }
+        String rescued = zone.rescuedCount() == covered ? "all " + covered : String.valueOf(zone.rescuedCount());
+        return Optional.of("The report mentions " + reported + " people. The simulation covers " + covered + " of them, and "
+                + rescued + " of those were rescued. The other " + (reported - covered) + " were not simulated.");
+    }
 
     /** Rejects a plan whose rover or drones are committed elsewhere or are no longer idle. */
     private void checkUnitsFree(MissionPlan plan) {

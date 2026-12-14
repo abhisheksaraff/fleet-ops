@@ -22,7 +22,7 @@ public record IngestOutcome(com.fleetops.news.NewsItem item, Status status, Opti
         DUPLICATE,
         /** The AI judged it not a usable incident; it will not be looked at again. */
         REJECTED,
-        /** The AI could not be used right now; the item stays eligible for the next scan. */
+        /** The AI could not be used, so the item was not judged. Scans try it again until the limit of failed attempts. */
         FAILED
     }
 

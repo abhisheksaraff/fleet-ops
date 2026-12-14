@@ -133,9 +133,7 @@ public final class PlanCompiler {
         SafetyReport check = roverPolicy.evaluate(driveThere, depot);
         if (!check.isSafe()) {
             // Refuse now rather than launch a mission whose first command the safety gate will stop.
-            throw new PlanningException(String.format(Locale.ROOT,
-                    "%s cannot reach '%s' (%.0f km from its base): %s",
-                    carrier.id(), incident.title(), depot.distanceKmTo(staging), check.summary()));
+            throw new PlanningException(cannotReach(carrier, incident, depot.distanceKmTo(staging), check));
         }
         List<MissionCommand> commands = new ArrayList<>();
         VerifiedCommand drive = roverPolicy.verify(driveThere);
@@ -157,6 +155,30 @@ public final class PlanCompiler {
         }
         return new MissionPlan(incident, decision.withDrones(drones).withRobodogs(dogAreas.size()), carrier, depot, staging,
                 sweeps, dogAreas, commands, notes, minDrones, maxDrones);
+    }
+
+    /** How far (km) a fully charged rover can drive and still get home with its battery reserve. */
+    public static double roverRangeKm() {
+        return rangeKm(100.0);
+    }
+
+    private static double rangeKm(double batteryPercent) {
+        return Math.max(0.0, (batteryPercent - SafetyPolicy.DEFAULT_RESERVE_PERCENT) / (2 * Carrier.BATTERY_DRAIN_PERCENT_PER_KM));
+    }
+
+    /** Says in plain words which limit stops the rover: the one it would meet first. */
+    private static String cannotReach(Carrier carrier, Incident incident, double distanceKm, SafetyReport check) {
+        String start = String.format(Locale.ROOT, "The rover cannot reach '%s', which is %.0f km from its base. ", incident.title(), distanceKm);
+        double range = rangeKm(carrier.batteryPercent());
+        if (distanceKm > range && range <= SafetyPolicy.DEFAULT_SERVICE_RADIUS_KM) {
+            return start + String.format(Locale.ROOT,
+                    "With %.0f%% battery it can go about %.0f km, because it must drive there and back and keep %.0f%% in reserve.",
+                    carrier.batteryPercent(), range, SafetyPolicy.DEFAULT_RESERVE_PERCENT);
+        }
+        if (distanceKm > SafetyPolicy.DEFAULT_SERVICE_RADIUS_KM) {
+            return start + String.format(Locale.ROOT, "It may not go further than %.0f km from its base.", SafetyPolicy.DEFAULT_SERVICE_RADIUS_KM);
+        }
+        return start + check.summary();
     }
 
     /**

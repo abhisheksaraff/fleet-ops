@@ -22,9 +22,9 @@ class SurvivorSpawnerTest {
         return TestData.flood().estimatedPeople(count).build();
     }
 
-    /** The default range is 3 to 20, so very small and very large reports are not simulated one for one. */
+    /** The default range is 1 to 20, so only reports of more than 20 people are not simulated one for one. */
     @ParameterizedTest
-    @CsvSource({"0, 3", "1, 3", "3, 3", "4, 4", "19, 19", "20, 20", "21, 20", "500, 20"})
+    @CsvSource({"0, 1", "1, 1", "2, 2", "3, 3", "4, 4", "19, 19", "20, 20", "21, 20", "500, 20"})
     void theNumberOfPeopleIsKeptWithinTheRange(int reported, int simulated) {
         SurvivorSpawner spawner = new SurvivorSpawner(new Random(42));
         assertEquals(simulated, spawner.countFor(people(reported)));

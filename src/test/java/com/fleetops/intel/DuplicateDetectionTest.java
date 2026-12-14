@@ -112,12 +112,14 @@ class DuplicateDetectionTest {
     }
 
     @Test
-    void anAiFailureIsReportedAndGivenUpAfterTwoTries() {
+    void anAiFailureNeverLooksLikeARejectedReport() {
         assertEquals(Status.FAILED, submit("report", null).status());
         Submission second = submit("report", null);
-        assertEquals(Status.REJECTED, second.status());
+        assertEquals(Status.FAILED, second.status());
         assertTrue(second.reason().contains("analysis failed 2 times"), second.reason());
         assertTrue(repository.findAll().isEmpty());
+        assertEquals(1, service.reviewLog().entries().size(), "scans must still skip it");
+        assertEquals(Status.VERIFIED, submitFlood("report", TestData.CANMORE).status(), "sending it again later must work");
     }
 
     @Test

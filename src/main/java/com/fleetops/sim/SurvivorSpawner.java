@@ -20,7 +20,7 @@ import java.util.random.RandomGenerator;
  */
 public final class SurvivorSpawner {
 
-    public static final int DEFAULT_MIN_COUNT = 3;
+    public static final int DEFAULT_MIN_COUNT = 1;
     public static final int DEFAULT_MAX_COUNT = 20;
 
     private final RandomGenerator random;

@@ -133,6 +133,7 @@ class PlanCompilerTest {
             PlanningException e = assertThrows(PlanningException.class,
                     () -> compiler.compile(incident, decision(2, 1, 0), TestData.fleet(depot, 6, 2, 2)));
             assertTrue(e.getMessage().contains("cannot reach"), e.getMessage());
+            assertTrue(e.getMessage().contains("can go about 85 km"), "the battery is the real limit: " + e.getMessage());
         }
     }
 

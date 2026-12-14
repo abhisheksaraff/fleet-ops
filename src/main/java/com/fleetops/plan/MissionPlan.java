@@ -57,6 +57,11 @@ public record MissionPlan(
         notes = List.copyOf(notes);
     }
 
+    /** The same plan with other notes. */
+    public MissionPlan withNotes(List<String> newNotes) {
+        return new MissionPlan(incident, decision, carrier, depot, staging, sweeps, robodogSweeps, commands, newNotes, minDrones, maxDrones);
+    }
+
     /** The drones that take part, in the order they were chosen. */
     public List<Drone> drones() {
         return commands.stream().map(MissionCommand::unit).filter(Drone.class::isInstance).map(Drone.class::cast).distinct().toList();

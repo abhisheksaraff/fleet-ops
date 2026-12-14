@@ -1,0 +1,365 @@
+package com.fleetops.eval;
+
+import com.fleetops.app.FleetLayout;
+import com.fleetops.debrief.Debrief;
+import com.fleetops.domain.fleet.Carrier;
+import com.fleetops.domain.geo.GeoPoint;
+import com.fleetops.domain.incident.Incident;
+import com.fleetops.eval.Request.Topic;
+import com.fleetops.mission.MissionReport;
+import com.fleetops.mission.MissionStatus;
+import com.fleetops.plan.MissionPlan;
+import com.fleetops.plan.PlanCompiler;
+import com.fleetops.plan.PlanningContext;
+import com.fleetops.plan.ResponseDecision;
+import com.fleetops.safety.SafetyPolicy;
+import com.fleetops.strategy.SearchStrategy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.OptionalDouble;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Words the answers of a {@link RescueSession}: plain sentences built from stored facts, never from a guess. */
+final class AnswerWriter {
+
+    static final String HOW_TO_GO_ON = "Reply \"approve\" to launch it, or tell me what to change (drones, helicopters, robodogs or search pattern).";
+    static final String WHAT_I_NEED = "Send me a report that says what happened, where it is, and how many people are in danger.";
+    static final String WHAT_I_DO = "I plan simulated rescue missions for floods, fires, earthquakes and famines, and can't help with anything else. "
+            + WHAT_I_NEED + " I check the report, propose a plan, and launch it once you approve. "
+            + "You can also change or cancel the plan, and ask about the plan or the mission result.";
+    static final String COULD_NOT_CHECK = "I couldn't check this report, because the AI service that checks reports didn't give a usable answer. "
+            + "That says nothing about the report itself: it was not rejected. Nothing was planned from it. Please send the full report again.";
+
+    private static final Pattern PLANNER_NOTE = Pattern.compile("\\[((?:AI asked|Raised) [^\\]]*)\\]");
+    private static final Pattern ABOUT_DEBRIEF = Pattern.compile("debrief|lesson|learn|\\bwell\\b|wrong|problem|improve|summar|report|how did");
+    private static final Pattern KILOMETRES = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(?:km|kilomet)");
+
+    /** What is known at this point of the conversation; anything may be null. */
+    record Facts(Incident incident, MissionPlan plan, ResponseDecision firstDecision, MissionReport report, Debrief debrief, PlanningContext ready) {}
+
+    private AnswerWriter() {}
+
+    // ---- reports -------------------------------------------------------------------------------
+
+    static String verified(Incident incident) {
+        return "The report checks out: \"" + title(incident) + "\" (" + incident.type().keyword() + ", "
+                + incident.severity().name().toLowerCase(Locale.ROOT) + " severity, " + people(incident.estimatedPeople()) + " at risk).";
+    }
+
+    static String rejected(String reason) {
+        String details = reason.contains("(") && reason.endsWith(")") ? reason.substring(reason.indexOf('(') + 1, reason.length() - 1).strip() : "";
+        String why;
+        if (reason.startsWith("not a real incident")) {
+            why = "It does not seem to describe people in danger right now at a place the fleet can go to.";
+        } else if (reason.startsWith("confidence")) {
+            why = "I'm not sure enough that this is really happening.";
+        } else if (reason.startsWith("the location")) {
+            why = "I can't tell where it is. Please name the town or give coordinates.";
+        } else if (reason.startsWith("nobody")) {
+            why = "It doesn't mention anyone in danger, so there is nobody to rescue.";
+        } else {
+            why = sentence(reason);
+        }
+        return "I checked this report and did not accept it, so nothing was planned from it. " + why
+                + (details.isEmpty() ? "" : " Details: " + sentence(details))
+                + " If that is wrong, send the report again with more detail.";
+    }
+
+    // ---- plans ---------------------------------------------------------------------------------
+
+    static String plan(MissionPlan plan, ResponseDecision first, int coveredPeople) {
+        StringBuilder text = new StringBuilder("The plan:\n");
+        text.append(units(plan));
+        for (String note : plan.notes()) {
+            text.append("- Note: ").append(plain(note)).append('\n');
+        }
+        Matcher m = PLANNER_NOTE.matcher(first.rationale());
+        while (m.find()) {
+            text.append("- Note: ").append(plain(m.group(1))).append('\n');
+        }
+        int reported = plan.incident().estimatedPeople();
+        if (reported > coveredPeople) {
+            text.append("- Note: the report mentions ").append(reported).append(" people, but the simulation covers at most ")
+                    .append(coveredPeople).append(" of them. The other ").append(reported - coveredPeople).append(" are not simulated.\n");
+        }
+        if (plan.decision() == first) {
+            text.append("Why: ").append(reason(first)).append('\n');
+        }
+        if (plannedByRules(first)) {
+            text.append("The AI planner didn't give a usable answer, so this plan comes from fixed rules instead.\n");
+        }
+        return text.append("\nNothing has been launched yet. ").append(HOW_TO_GO_ON).toString();
+    }
+
+    private static String units(MissionPlan plan) {
+        ResponseDecision d = plan.decision();
+        double km = plan.depot().distanceKmTo(plan.staging());
+        return String.format(Locale.ROOT, "- %s to search an area of %.0f by %.0f km, using the %s pattern%n- %s to pick people up%n- %s to search on the ground%n"
+                        + "- The rover brings the drones and robodogs there: %.0f km, about %.0f minutes%n",
+                count(d.drones(), "drone"), plan.incident().area().sideKm(), plan.incident().area().sideKm(), pattern(d.strategy()),
+                count(d.helicopters(), "helicopter"), count(d.robodogs(), "robodog"), km, km / Carrier.SPEED_KMH * 60);
+    }
+
+    static String changed(ResponseDecision before, ResponseDecision after, boolean exact) {
+        List<String> changes = new ArrayList<>();
+        difference(changes, "drones", before.drones(), after.drones());
+        difference(changes, "helicopters", before.helicopters(), after.helicopters());
+        difference(changes, "robodogs", before.robodogs(), after.robodogs());
+        if (!before.strategy().name().equals(after.strategy().name())) {
+            changes.add("search pattern from " + before.strategy().name() + " to " + after.strategy().name());
+        }
+        String what = changes.isEmpty() ? "The plan stays the same." : "I changed the plan: " + String.join(", ", changes) + ".";
+        return exact ? what : "I couldn't do exactly what you asked; the note in the plan says why. " + what;
+    }
+
+    private static void difference(List<String> changes, String name, int before, int after) {
+        if (before != after) {
+            changes.add(name + " from " + before + " to " + after);
+        }
+    }
+
+    /** True if the fixed rules planned because the AI could not. */
+    private static boolean plannedByRules(ResponseDecision decision) {
+        return decision.plannedBy().startsWith("rules");
+    }
+
+    /** The planner's reason without the technical notes added to it. */
+    private static String reason(ResponseDecision decision) {
+        String text = decision.rationale();
+        int notes = text.indexOf(" [");
+        return plain((notes < 0 ? text : text.substring(0, notes)).strip());
+    }
+
+    private static String pattern(SearchStrategy strategy) {
+        return strategy.name().equals("lawnmower") ? "lawnmower (back and forth)" : strategy.name();
+    }
+
+    // ---- results -------------------------------------------------------------------------------
+
+    static String outcome(MissionReport report) {
+        String people = report.rescued() == report.people()
+                ? (report.people() == 1 ? "The one person in the simulation was rescued" : "All " + report.people() + " people in the simulation were rescued")
+                : report.rescued() + " of the " + report.people() + " people in the simulation were rescued";
+        String end = switch (report.status()) {
+            case COMPLETED -> "The mission is complete. ";
+            case ABORTED -> "The mission was stopped early. ";
+            default -> "The mission ended, but not everyone could be helped. ";
+        };
+        return end + people + String.format(Locale.ROOT, ", in about %.0f simulated minutes including the way home.", report.seconds() / 60);
+    }
+
+    static String result(MissionReport report, Debrief debrief, OptionalDouble limit, boolean stopped) {
+        StringBuilder text = new StringBuilder("I launched the mission. ").append(outcome(report));
+        if (limit.isPresent()) {
+            text.append(stopped
+                    ? " I stopped the search after " + minutes(limit.getAsDouble()) + ", as you asked, and brought every unit back."
+                    : " It was over before your limit of " + minutes(limit.getAsDouble()) + ".");
+        }
+        text.append("\n- Sent: ").append(count(report.drones(), "drone")).append(", ").append(count(report.helicopters(), "helicopter"))
+                .append(" and ").append(count(report.robodogs(), "robodog")).append('\n');
+        if (report.foundNotRescued() > 0) {
+            text.append("- Found but not picked up: ").append(report.foundNotRescued()).append('\n');
+        }
+        if (report.notFound() > 0) {
+            text.append("- Not found: ").append(report.notFound()).append('\n');
+        }
+        for (String note : report.notes()) {
+            if (!note.startsWith("Aborted:") && !note.contains("people were never found") && !note.contains("people were found but")) {
+                text.append("- Note: ").append(plain(note)).append('\n');
+            }
+        }
+        text.append('\n').append(debrief(debrief));
+        if (report.status() != MissionStatus.COMPLETED) {
+            text.append("\n\nThere are still people to help. Say \"make a new plan\" to send the fleet again.");
+        }
+        return text.toString();
+    }
+
+    private static String debrief(Debrief debrief) {
+        StringBuilder text = new StringBuilder("Debrief: ").append(plain(debrief.summary()));
+        section(text, "Went well", debrief.wentWell());
+        section(text, "Problems", debrief.problems());
+        section(text, "Next time", debrief.nextTime());
+        if (!debrief.ai()) {
+            text.append("\nThe AI didn't give a usable debrief, so this one comes from fixed rules instead.");
+        }
+        return text.toString();
+    }
+
+    private static void section(StringBuilder text, String title, List<String> items) {
+        if (!items.isEmpty()) {
+            text.append("\n").append(title).append(": ").append(String.join(" ", items.stream().map(AnswerWriter::plain).toList()));
+        }
+    }
+
+    // ---- questions -----------------------------------------------------------------------------
+
+    static String answerTo(Set<Topic> topics, String question, Facts facts) {
+        List<String> answers = new ArrayList<>();
+        for (Topic topic : Topic.values()) {
+            if (topics.contains(topic)) {
+                answers.add(answerTo(topic, question.toLowerCase(Locale.ROOT), facts));
+            }
+        }
+        return String.join("\n", answers.stream().distinct().toList());
+    }
+
+    private static String answerTo(Topic topic, String question, Facts f) {
+        switch (topic) {
+            case HELP:
+                return WHAT_I_DO;
+            case RANGE:
+                return range(question);
+            case SAFETY:
+                return String.format(Locale.ROOT, "Every move is checked before it starts: the unit must be ready, stay within %.0f km of its base, "
+                                + "and have enough battery to do the job, get home and keep %.0f%% in reserve. These checks can't be switched off.",
+                        SafetyPolicy.DEFAULT_SERVICE_RADIUS_KM, SafetyPolicy.DEFAULT_RESERVE_PERCENT);
+            case FLEET:
+                return fleet(f);
+            default:
+                break;
+        }
+        if (f.incident() == null) {
+            return "I can't answer that yet, because no incident has been reported. " + WHAT_I_NEED;
+        }
+        Incident i = f.incident();
+        return switch (topic) {
+            case PEOPLE -> "The report mentions " + people(i.estimatedPeople()) + " at risk." + (f.report() == null ? "" : " " + outcome(f.report()));
+            case PLACE -> {
+                GeoPoint c = i.area().center();
+                yield String.format(Locale.ROOT, "\"%s\" is at %.4f, %.4f. The search area is %.0f by %.0f km.", title(i), c.lat(), c.lon(),
+                        i.area().sideKm(), i.area().sideKm());
+            }
+            case SEVERITY -> "\"" + title(i) + "\" is rated " + i.severity().name().toLowerCase(Locale.ROOT) + " severity.";
+            case RESULT -> f.report() == null ? "No mission has been launched for \"" + title(i) + "\" yet, so there is no result."
+                    : outcome(f.report()) + missing(f.report()) + (ABOUT_DEBRIEF.matcher(question).find() ? "\n" + debrief(f.debrief()) : "");
+            case TIME -> time(f);
+            case REASON -> why(f);
+            case AUTHOR -> f.firstDecision() == null ? "There is no plan yet."
+                    : plannedByRules(f.firstDecision()) ? "The AI planner didn't give a usable answer, so fixed rules made the plan." + changedByYou(f)
+                    : "The AI planner proposed the plan, and fixed rules checked it." + changedByYou(f);
+            default -> planNow(f);
+        };
+    }
+
+    private static String missing(MissionReport r) {
+        return r.rescued() == r.people() ? "" : " Found but not picked up: " + r.foundNotRescued() + ". Not found: " + r.notFound() + ".";
+    }
+
+    private static String planNow(Facts f) {
+        if (f.plan() != null) {
+            return "The plan for \"" + title(f.incident()) + "\":\n" + units(f.plan()).stripTrailing();
+        }
+        if (f.report() != null) {
+            MissionReport r = f.report();
+            return "The mission for \"" + title(f.incident()) + "\" is over. It used " + count(r.drones(), "drone") + ", "
+                    + count(r.helicopters(), "helicopter") + " and " + count(r.robodogs(), "robodog") + ".";
+        }
+        return "There is no plan for \"" + title(f.incident()) + "\" right now. Say \"make a new plan\" to get one.";
+    }
+
+    private static String why(Facts f) {
+        if (f.firstDecision() == null) {
+            return "There is no plan yet, so there is nothing to explain.";
+        }
+        StringBuilder text = new StringBuilder("The reason for the first plan: ").append(reason(f.firstDecision()));
+        if (plannedByRules(f.firstDecision())) {
+            text.append(" The AI planner didn't give a usable answer, so fixed rules made this plan.");
+        }
+        text.append(changedByYou(f));
+        if (f.plan() != null) {
+            f.plan().notes().forEach(note -> text.append(' ').append(plain(note)));
+        }
+        if (f.report() != null) {
+            text.append("\nAbout the result: ").append(outcome(f.report())).append(missing(f.report()));
+            f.report().notes().forEach(note -> text.append(' ').append(plain(note)));
+        }
+        return text.toString();
+    }
+
+    private static String changedByYou(Facts f) {
+        String changes = f.plan() != null ? f.plan().decision().operatorChanges().orElse("") : f.report() != null ? f.report().operatorChange() : "";
+        return changes.isEmpty() ? "" : " You changed it afterwards; the last change was " + changes + ".";
+    }
+
+    private static String time(Facts f) {
+        if (f.report() != null) {
+            return outcome(f.report());
+        }
+        if (f.plan() == null) {
+            return planNow(f);
+        }
+        double km = f.plan().depot().distanceKmTo(f.plan().staging());
+        return String.format(Locale.ROOT, "The rover needs about %.0f minutes to drive the %.0f km to the area, and the search starts after that. "
+                + "I only know the total once the mission has been simulated. You can set a limit, for example \"launch, but stop after 90 minutes\".",
+                km / Carrier.SPEED_KMH * 60, km);
+    }
+
+    private static String range(String question) {
+        double range = PlanCompiler.roverRangeKm();
+        Matcher m = KILOMETRES.matcher(question);
+        String reason = String.format(Locale.ROOT, "The rover can work up to about %.0f km from its base, because its battery has to cover the drive there and back and keep %.0f%% in reserve.",
+                range, SafetyPolicy.DEFAULT_RESERVE_PERCENT);
+        String answer = "";
+        if (m.find()) {
+            answer = Double.parseDouble(m.group(1)) <= range ? "Yes, " + m.group(1) + " km is within reach. " : "No, " + m.group(1) + " km is too far. ";
+        }
+        return answer + reason + " When a new incident is far away, I move the fleet to a base near it first.";
+    }
+
+    private static String fleet(Facts f) {
+        FleetLayout all = FleetLayout.DEFAULT;
+        String text = "The fleet has 1 rover that carries " + count(all.dronesPerRover(), "drone") + " and " + count(all.robodogsPerRover(), "robodog")
+                + ", and " + count(all.helicopters(), "helicopter") + ".";
+        PlanningContext r = f.ready();
+        return r == null ? text : text + " Ready now: " + count(r.availableDrones(), "drone") + ", " + count(r.availableRobodogs(), "robodog")
+                + " and " + count(r.availableHelicopters(), "helicopter") + ".";
+    }
+
+    static String unclear(boolean aiFailed, boolean hasIncident) {
+        return "I'm not sure what you would like me to do"
+                + (aiFailed ? ", and the AI that helps me understand messages didn't give a usable answer" : "") + ". I only handle simulated rescue missions. "
+                + (hasIncident ? "You can say things like \"use 4 drones\", \"use the spiral pattern\", \"approve\", \"cancel\" or \"why this plan?\"." : WHAT_I_NEED);
+    }
+
+    // ---- wording -------------------------------------------------------------------------------
+
+    /** The title without a full stop, so it fits inside a sentence. */
+    static String title(Incident incident) {
+        return incident.title().replaceAll("[.\\s]+$", "");
+    }
+
+    static String people(int n) {
+        return n == 1 ? "1 person" : n + " people";
+    }
+
+    static String minutes(double minutes) {
+        String n = minutes == Math.rint(minutes) ? String.valueOf((long) minutes) : String.format(Locale.ROOT, "%.1f", minutes);
+        return n + (n.equals("1") ? " minute" : " minutes");
+    }
+
+    private static String count(int n, String unit) {
+        return (n == 0 ? "no" : String.valueOf(n)) + " " + unit + (n == 1 ? "" : "s");
+    }
+
+    /** Rewrites a message made for the operator's screen: no unit ids, no "(s)". */
+    static String plain(String note) {
+        String text = note.replaceAll("\\bROVER_\\d+\\b", "the rover")
+                .replaceAll("\\bDRONE_(\\d+)\\b", "drone $1").replaceAll("\\bROBODOG_(\\d+)\\b", "robodog $1").replaceAll("\\bHELI_(\\d+)\\b", "helicopter $1");
+        text = text.replaceAll("\\b1 (\\w+)\\(s\\) are\\b", "1 $1 is").replaceAll("\\b1 (\\w+)\\(s\\)", "1 $1").replace("(s)", "s")
+                .replaceAll("; 1 were requested", "; 1 was requested");
+        return sentence(text);
+    }
+
+    private static String sentence(String text) {
+        String t = text.strip();
+        if (t.isEmpty()) {
+            return t;
+        }
+        t = Character.toUpperCase(t.charAt(0)) + t.substring(1);
+        return t.matches("(?s).*[.!?]") ? t : t + ".";
+    }
+}

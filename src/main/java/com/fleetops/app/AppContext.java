@@ -36,6 +36,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 
 /**
  * Composition root: the single place that decides which concrete implementations the application
@@ -60,6 +61,7 @@ public final class AppContext implements AutoCloseable {
 
     private final AppConfig config;
     private final Clock clock;
+    private final UnaryOperator<LlmClient> llmWrapper;
     private LlmClient llm;
     private IncidentRepository repository;
     private NewsSource newsSource;
@@ -69,9 +71,10 @@ public final class AppContext implements AutoCloseable {
     private MissionDebriefer debriefer;
     private boolean keepOpen;
 
-    private AppContext(AppConfig config, Clock clock) {
+    private AppContext(AppConfig config, Clock clock, UnaryOperator<LlmClient> llmWrapper) {
         this.config = config;
         this.clock = clock;
+        this.llmWrapper = llmWrapper;
     }
 
     public static AppContext create(AppConfig config) {
@@ -80,7 +83,13 @@ public final class AppContext implements AutoCloseable {
 
     /** @param clock the time source for news ages and report times; tests pass a fixed clock */
     public static AppContext create(AppConfig config, Clock clock) {
-        return new AppContext(Objects.requireNonNull(config, "config"), Objects.requireNonNull(clock, "clock"));
+        return create(config, clock, UnaryOperator.identity());
+    }
+
+    /** @param llmWrapper adds behaviour around the chosen AI client, which every part of the application then uses */
+    public static AppContext create(AppConfig config, Clock clock, UnaryOperator<LlmClient> llmWrapper) {
+        return new AppContext(Objects.requireNonNull(config, "config"), Objects.requireNonNull(clock, "clock"),
+                Objects.requireNonNull(llmWrapper, "llmWrapper"));
     }
 
     /** Builds a context from {@code ./.env} and the process environment. */
@@ -105,9 +114,9 @@ public final class AppContext implements AutoCloseable {
             MockIntelligence verification = new MockIntelligence();
             MockPlanning planning = new MockPlanning();
             MockDebriefing debriefing = new MockDebriefing();
-            llm = LlmClients.create(config, new JdkHttpPoster(),
+            llm = llmWrapper.apply(LlmClients.create(config, new JdkHttpPoster(),
                     request -> MockPlanning.handles(request) ? planning.apply(request)
-                            : MockDebriefing.handles(request) ? debriefing.apply(request) : verification.apply(request));
+                            : MockDebriefing.handles(request) ? debriefing.apply(request) : verification.apply(request)));
         }
         return llm;
     }
