@@ -34,6 +34,8 @@ final class AnswerWriter {
     static final String COULD_NOT_CHECK = "I couldn't check this report, because the AI service that checks reports didn't give a usable answer. "
             + "That says nothing about the report itself: it was not rejected. Nothing was planned from it. Please send the full report again.";
 
+    static final String PLANNED_BY_RULES = "The AI planner didn't give a usable answer, so the plan comes from fixed rules instead.";
+
     private static final Pattern PLACE_IN_SUMMARY = Pattern.compile("\\[([^\\]]+)\\]");
     private static final Pattern CORRECTED = Pattern.compile(" ?Corrected later: .*$");
     private static final Pattern PLANNER_NOTE = Pattern.compile("\\[((?:AI asked|Raised) [^\\]]*)\\]");
@@ -164,7 +166,7 @@ final class AnswerWriter {
             text.append("Why: ").append(reason(first)).append('\n');
         }
         if (plannedByRules(first)) {
-            text.append("The AI planner didn't give a usable answer, so this plan comes from fixed rules instead.\n");
+            text.append(PLANNED_BY_RULES).append('\n');
         }
         return text.append("\nNothing has been launched yet. ").append(HOW_TO_GO_ON).toString();
     }
@@ -197,7 +199,7 @@ final class AnswerWriter {
     }
 
     /** True if the fixed rules planned because the AI could not. */
-    private static boolean plannedByRules(ResponseDecision decision) {
+    static boolean plannedByRules(ResponseDecision decision) {
         return decision.plannedBy().startsWith("rules");
     }
 

@@ -1,6 +1,7 @@
 package com.fleetops.cli;
 
 import com.fleetops.app.AppContext;
+import com.fleetops.eval.EvalMain;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -52,6 +53,9 @@ public final class FleetOpsCli implements Runnable {
     }
 
     public static void main(String[] args) {
+        if (args.length == 1 && args[0].equals(EvalMain.OPTION)) {
+            System.exit(EvalMain.run());
+        }
         System.exit(commandLine(AppContext::fromEnvironment).execute(args));
     }
 }

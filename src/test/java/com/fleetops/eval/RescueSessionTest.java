@@ -25,6 +25,8 @@ class RescueSessionTest {
     private static final String FIRE = "Wildfire near Jasper, Alberta (52.8737, -118.0814). 5 people are trapped.";
 
     private boolean aiWorks = true;
+    /** How many more requests the AI answers before it fails. */
+    private int requestsLeft = Integer.MAX_VALUE;
     private final AppContext app = AppContext.create(TestData.mockConfig(AppConfig.MEMORY_DB_URL), TestData.CLOCK, real -> new LlmClient() {
         @Override
         public String name() {
@@ -33,7 +35,7 @@ class RescueSessionTest {
 
         @Override
         public String complete(LlmRequest request) {
-            if (!aiWorks) {
+            if (!aiWorks || requestsLeft-- <= 0) {
                 throw new LlmException("HTTP 503 secret-internal-text", true);
             }
             return real.complete(request);
@@ -235,10 +237,21 @@ class RescueSessionTest {
         say(FLOOD);
         say("cancel");
         aiWorks = false;
-        assertHas(say("make a new plan"), "this plan comes from fixed rules instead");
+        assertHas(say("make a new plan"), "the plan comes from fixed rules instead");
         assertHas(say("did the AI make this plan?"), "fixed rules made the plan");
         assertHas(say("approve"), "All 12 people", "this one comes from fixed rules instead");
         assertHas(say("the thing with the stuff"), "I'm not sure", "didn't give a usable answer");
+    }
+
+    @Test
+    void aPlanFromFixedRulesThatIsLaunchedAtOnceIsMentionedToo() {
+        requestsLeft = 1; // enough to check the report, but not to plan
+        assertHas(say(FLOOD + " Launch now."), "I launched the mission", "the plan comes from fixed rules instead");
+    }
+
+    @Test
+    void aPlanFromTheAiThatIsLaunchedAtOnceIsNotBlamedOnTheRules() {
+        assertFalse(say(FLOOD + " Launch now.").contains("fixed rules"));
     }
 
     // ---- questions -----------------------------------------------------------------------------

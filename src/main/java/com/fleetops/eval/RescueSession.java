@@ -364,7 +364,9 @@ public final class RescueSession {
         if (request.change().isEmpty() && !request.launch() && request.stopAfterMinutes().isEmpty()) {
             return moved + AnswerWriter.plan(plan, firstDecision, coverage());
         }
-        return moved + instruction(request);
+        String answer = moved + instruction(request);
+        // After a launch in the same message the plan was never shown, so say here who made it.
+        return plan == null && AnswerWriter.plannedByRules(firstDecision) ? answer + "\n" + AnswerWriter.PLANNED_BY_RULES : answer;
     }
 
     /**
