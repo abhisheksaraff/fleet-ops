@@ -27,6 +27,7 @@ import com.fleetops.safety.SafetyPolicy;
 import com.fleetops.strategy.SearchStrategy;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +70,8 @@ public final class RescueSession {
     private Incident offered;
     /** The changes the user made to the plan of this incident, so that a corrected plan can have them too. */
     private PlanChange wishes = PlanChange.NONE;
+    /** Which details of an incident are estimates. An incident that is not in here has none. */
+    private final Map<Incident, Basis> bases = new IdentityHashMap<>();
 
     /** @param app supplies the AI, the planner and the incident store; the caller closes it */
     public RescueSession(AppContext app) {
@@ -133,6 +136,7 @@ public final class RescueSession {
         }
         TaskReports.Submission result = log.record("check_report", Map.of("report", tasks.get(0)),
                 () -> TaskReports.submit(app.intelligence(), app.repository(), tasks.get(0), app.clock().instant()), RescueSession::facts);
+        result.incident().ifPresent(i -> bases.putIfAbsent(i, Basis.of(tasks.get(0), i, result.peopleBeforeLimit())));
         String others = tasks.size() == 1 ? ""
                 : "\n\nYour message held " + tasks.size() + " reports. I work on one incident at a time, so I only handled the first. Please send the others one by one.";
         String answer = switch (result.status()) {
@@ -141,37 +145,42 @@ public final class RescueSession {
                 if (report != null && plan == null && incident.state() == IncidentState.COMPLETED && isSameEvent(next, incident)) {
                     yield offerNewMission(next, () -> next);
                 }
-                yield putAsidePlan(next) + AnswerWriter.verified(next) + "\n\n" + planFor(next, request, PlanChange.NONE);
+                yield putAsidePlan(next) + AnswerWriter.verified(next, basisOf(next)) + "\n\n" + planFor(next, request, PlanChange.NONE);
             }
-            case DUPLICATE -> duplicate(result, request);
+            case DUPLICATE -> duplicate(result, tasks.get(0), request);
             case REJECTED -> AnswerWriter.rejected(result.reason()) + otherPlan();
             case FAILED -> AnswerWriter.COULD_NOT_CHECK + otherPlan();
         };
         return answer + others;
     }
 
-    private String duplicate(TaskReports.Submission result, Request request) {
+    private String duplicate(TaskReports.Submission result, String text, Request request) {
         Optional<Incident> known = sameEvent(result.incident().orElse(null));
         if (known.isEmpty()) {
             return "This report was already handled, and its mission is finished. Nothing new was planned." + otherPlan();
         }
         Incident first = known.get();
         Incident resent = result.incident().orElseThrow();
+        Basis before = basisOf(first);
+        Basis now = basisOf(resent);
+        Basis basis = new Basis(before.peopleStated() || now.peopleStated(), before.severityStated() || now.severityStated(),
+                now.peopleStated() ? now.people() : before.people());
         Details details = new Details(
-                Correction.statesPeople(request.report()) ? resent.estimatedPeople() : first.estimatedPeople(), first.type(),
-                Correction.statesSeverity(request.report()) ? resent.severity() : first.severity(),
-                Correction.statesCoordinates(request.report()) ? resent.area().center() : first.area().center(), Optional.empty());
+                now.peopleStated() ? resent.estimatedPeople() : first.estimatedPeople(), first.type(),
+                now.severityStated() ? resent.severity() : first.severity(),
+                Correction.statesCoordinates(text) ? resent.area().center() : first.area().center(), Optional.empty());
         String intro = "This is about the same event as \"" + AnswerWriter.title(first) + "\", which I already know about. ";
-        if (details.differsFrom(first)) {
-            return intro + apply(first, details, request);
+        if (details.differsFrom(first) || basis.peopleIn(details.people()) != before.peopleIn(first)) {
+            return intro + apply(first, details, request, basis);
         }
+        bases.put(first, basis);
         if (first == offered) {
             return offerNewMission(first, offer);
         }
         intro += "It gives no new number of people, severity or coordinates, so I kept the details I had.\n\n";
         if (first == incident && plan != null) {
             return intro + (request.change().isEmpty() && !request.launch() && request.stopAfterMinutes().isEmpty()
-                    ? AnswerWriter.plan(plan, firstDecision, coverage()) : instruction(request));
+                    ? AnswerWriter.plan(plan, firstDecision, coverage(), basisOf(incident)) : instruction(request));
         }
         return putAsidePlan(first) + intro + planFor(first, request, first == incident ? wishes : PlanChange.NONE);
     }
@@ -225,13 +234,16 @@ public final class RescueSession {
         Incident known = offered != null ? offered : incident;
         Correction c = request.correction();
         List<String> notes = new ArrayList<>();
-        int people = c.people().map(n -> c.morePeople() ? known.estimatedPeople() + n : n).orElse(known.estimatedPeople());
+        Basis before = basisOf(known);
+        int people = c.people().map(n -> c.morePeople() ? before.peopleIn(known) + n : n).orElse(known.estimatedPeople());
+        boolean newNumber = c.people().isPresent() && people >= 1;
+        Basis basis = new Basis(before.peopleStated() || newNumber && !c.morePeople(), before.severityStated() || c.severity().isPresent(),
+                !newNumber ? before.people() : people > Assessment.MAX_PEOPLE ? people : 0);
         if (people < 1) {
             notes.add("If nobody is in danger any more, there is nobody to rescue. Say \"cancel\" to drop the plan. I kept the number of people as it was.");
             people = known.estimatedPeople();
         } else if (people > Assessment.MAX_PEOPLE) {
-            notes.add("I can plan for at most " + Assessment.MAX_PEOPLE + " people, so I kept the number of people as it was.");
-            people = known.estimatedPeople();
+            people = Assessment.MAX_PEOPLE; // the basis keeps the number that was given, so every answer can name it
         }
         GeoPoint center = c.point().orElse(known.area().center());
         Optional<String> place = c.place().filter(p -> c.point().isPresent() || !AnswerWriter.mentions(known, p));
@@ -249,7 +261,8 @@ public final class RescueSession {
         if (!request.report().isEmpty() && details.type() != known.type() && elsewhere) {
             return respond(MessageReader.report(message), message); // another kind of incident at another place is not a correction
         }
-        if (!details.differsFrom(known)) {
+        if (!details.differsFrom(known) && basis.peopleIn(details.people()) == before.peopleIn(known)) {
+            bases.put(known, basis); // a number that was an estimate may have been confirmed
             if (notes.isEmpty() && request.problems().isEmpty()) {
                 notes.add("The details you sent match the ones I already have, so nothing changed about the incident.");
                 Request rest = MessageReader.followUp(message);
@@ -267,12 +280,14 @@ public final class RescueSession {
             notes.removeIf(String::isEmpty);
             return String.join("\n\n", notes);
         }
-        notes.add(apply(known, details, request));
+        notes.add(apply(known, details, request, basis));
         return String.join("\n\n", notes);
     }
 
-    private String apply(Incident old, Details details, Request request) {
-        Incident corrected = corrected(old, details);
+    /** @param basis where the corrected details come from */
+    private String apply(Incident old, Details details, Request request, Basis basis) {
+        Incident corrected = corrected(old, basisOf(old), details, basis.peopleIn(details.people()));
+        bases.put(corrected, basis);
         if (plan == null && report != null && (old == incident || old == offered)) {
             Incident finished = incident;
             wishes = wishes.plus(request.change());
@@ -283,7 +298,7 @@ public final class RescueSession {
                 return replace(finished, corrected);
             });
         }
-        List<String> changes = AnswerWriter.differences(old, corrected);
+        List<String> changes = AnswerWriter.differences(old, basisOf(old), corrected, basis);
         PlanChange earlier = old == incident ? wishes : PlanChange.NONE;
         StringBuilder text = new StringBuilder(old == incident ? "" : putAsidePlan(old));
         replace(old, corrected);
@@ -295,9 +310,10 @@ public final class RescueSession {
         return text.toString();
     }
 
-    private static Incident corrected(Incident old, Details details) {
-        return Incident.builder(details.type(), AnswerWriter.correctedTitle(old, details), new GeoArea(details.center(), old.area().radiusKm()))
-                .summary(AnswerWriter.correctedSummary(old, details))
+    /** @param people the number of people as it was given, also above the limit */
+    private static Incident corrected(Incident old, Basis known, Details details, int people) {
+        return Incident.builder(details.type(), AnswerWriter.correctedTitle(old, known, details, people), new GeoArea(details.center(), old.area().radiusKm()))
+                .summary(AnswerWriter.correctedSummary(old, known, details, people))
                 .severity(details.severity())
                 .estimatedPeople(details.people())
                 .reportedAt(old.reportedAt())
@@ -321,17 +337,17 @@ public final class RescueSession {
     private String offerNewMission(Incident next, Supplier<Incident> stored) {
         offer = stored;
         offered = next;
-        List<String> changes = AnswerWriter.differences(incident, next);
+        String changes = AnswerWriter.newDetails(incident, basisOf(incident), next, basisOf(next));
         return "The mission for \"" + AnswerWriter.title(incident) + "\" already finished, so I can't change it any more. " + AnswerWriter.outcome(report)
-                + "\n\nI can plan a new mission" + (changes.isEmpty() ? "" : " with the corrected details: " + String.join(", ", changes))
+                + "\n\nI can plan a new mission" + changes
                 + (wishes.isEmpty() ? "" : (changes.isEmpty() ? " with " : ", and with ") + "your changes to the plan: " + wishes.describe())
-                + ". It would be a separate simulation that starts from the beginning. Say \"make a new plan\" if you want it. "
+                + ". " + String.join(" ", basisOf(next).notes(next)) + (basisOf(next).notes(next).isEmpty() ? "" : " ") + "It would be a separate simulation that starts from the beginning. Say \"make a new plan\" if you want it. "
                 + "I'll show you the plan first, and launch nothing until you approve.";
     }
 
     private String acceptOffer(Request request) {
         Incident next = offer.get();
-        return AnswerWriter.newMission(next) + "\n\n" + planFor(next, request.withoutLaunch(), wishes);
+        return AnswerWriter.newMission(next, basisOf(next)) + "\n\n" + planFor(next, request.withoutLaunch(), wishes);
     }
 
     private String declineOffer() {
@@ -372,7 +388,7 @@ public final class RescueSession {
             moved += applyAgain(earlier) + "\n\n";
         }
         if (request.change().isEmpty() && !request.launch() && request.stopAfterMinutes().isEmpty()) {
-            return moved + AnswerWriter.plan(plan, firstDecision, coverage());
+            return moved + AnswerWriter.plan(plan, firstDecision, coverage(), basisOf(incident));
         }
         String answer = moved + instruction(request);
         // After a launch in the same message the plan was never shown, so say here who made it.
@@ -464,7 +480,7 @@ public final class RescueSession {
             return acceptOffer(Request.of(Kind.PLAN));
         }
         if (plan != null) {
-            return AnswerWriter.plan(plan, firstDecision, coverage());
+            return AnswerWriter.plan(plan, firstDecision, coverage(), basisOf(incident));
         }
         if (incident == null || incident.state() != IncidentState.VERIFIED) {
             return noPlan();
@@ -495,7 +511,7 @@ public final class RescueSession {
             parts.add(launch(request.stopAfterMinutes()));
             return String.join("\n\n", parts);
         }
-        parts.add(AnswerWriter.plan(plan, firstDecision, coverage()));
+        parts.add(AnswerWriter.plan(plan, firstDecision, coverage(), basisOf(incident)));
         if (request.launch()) {
             parts.add("I did not launch, because the plan is not exactly what you asked for.");
         } else if (request.stopAfterMinutes().isPresent()) {
@@ -542,9 +558,16 @@ public final class RescueSession {
             return "I could not launch the mission. " + AnswerWriter.plain(e.getMessage());
         }
         plan = null;
-        report = flight.report();
+        report = withTrueNumbers(flight.report());
         debrief = app.debriefer().debrief(report);
-        return AnswerWriter.result(report, debrief, stopAfterMinutes, flight.stopped());
+        return AnswerWriter.result(report, debrief, stopAfterMinutes, flight.stopped(), basisOf(incident));
+    }
+
+    /** The same report, without calling an estimate or a number that was cut to the limit the reported one. */
+    private MissionReport withTrueNumbers(MissionReport r) {
+        List<String> notes = r.notes().stream().map(note -> AnswerWriter.coverageNote(note, r.incident(), basisOf(r.incident()))).toList();
+        return new MissionReport(r.incident(), r.status(), r.people(), r.rescued(), r.foundNotRescued(), r.notFound(), r.ticks(), r.seconds(), notes,
+                r.drones(), r.robodogs(), r.helicopters(), r.operatorChange(), r.minDrones(), r.maxDrones(), r.maxHelicopters(), r.maxRobodogs());
     }
 
     /** @param stopped true if the mission was still going on when the user's time limit was reached */
@@ -692,11 +715,15 @@ public final class RescueSession {
         return rig.fleet();
     }
 
+    private Basis basisOf(Incident i) {
+        return bases.getOrDefault(i, Basis.STATED);
+    }
+
     private int coverage() {
         return rig.control().simulatedPeople(incident);
     }
 
     private AnswerWriter.Facts facts() {
-        return new AnswerWriter.Facts(incident, plan, firstDecision, report, debrief, rig == null ? null : rig.control().availability(incident));
+        return new AnswerWriter.Facts(incident, plan, firstDecision, report, debrief, rig == null ? null : rig.control().availability(incident), basisOf(incident));
     }
 }

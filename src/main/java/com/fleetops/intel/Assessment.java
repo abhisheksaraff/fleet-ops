@@ -29,6 +29,7 @@ import java.util.Optional;
  * @param severity how urgent it is
  * @param estimatedPeople how many people may need help
  * @param reason the AI's explanation, shown to the operator
+ * @param peopleBeforeLimit the AI's number of people before it was cut to {@link #MAX_PEOPLE}
  */
 public record Assessment(
         boolean real,
@@ -41,7 +42,8 @@ public record Assessment(
         double areaRadiusKm,
         Severity severity,
         int estimatedPeople,
-        String reason) {
+        String reason,
+        int peopleBeforeLimit) {
 
     public static final double MIN_RADIUS_KM = 0.5;
     public static final double MAX_RADIUS_KM = 3.0;
@@ -49,8 +51,15 @@ public record Assessment(
     public static final int MAX_PEOPLE = 500;
     public static final int DEFAULT_PEOPLE = 5;
 
+    private static final int MAX_COUNT = 1_000_000_000;
     private static final int MAX_TITLE_CHARS = 160;
     private static final int MAX_SUMMARY_CHARS = 400;
+
+    /** An assessment whose number of people did not have to be cut. */
+    public Assessment(boolean real, double confidence, IncidentType type, String title, String summary, String locationName,
+            Optional<GeoPoint> location, double areaRadiusKm, Severity severity, int estimatedPeople, String reason) {
+        this(real, confidence, type, title, summary, locationName, location, areaRadiusKm, severity, estimatedPeople, reason, estimatedPeople);
+    }
 
     public Assessment {
         Objects.requireNonNull(type, "type");
@@ -77,7 +86,7 @@ public record Assessment(
         Optional<GeoPoint> location = readLocation(fields.get("latitude"), fields.get("longitude"));
         double radius = clamp(readNumber(fields.get("areaRadiusKm"), "areaRadiusKm", DEFAULT_RADIUS_KM), MIN_RADIUS_KM, MAX_RADIUS_KM);
         Severity severity = readSeverity(fields.get("severity"));
-        int people = (int) Math.round(clamp(readNumber(fields.get("estimatedPeople"), "estimatedPeople", DEFAULT_PEOPLE), 0, MAX_PEOPLE));
+        int people = (int) Math.round(clamp(readNumber(fields.get("estimatedPeople"), "estimatedPeople", DEFAULT_PEOPLE), 0, MAX_COUNT));
 
         String title = cut(readText(fields.get("title")), MAX_TITLE_CHARS);
         String summary = cut(readText(fields.get("summary")), MAX_SUMMARY_CHARS);
@@ -91,8 +100,9 @@ public record Assessment(
                 location,
                 radius,
                 severity,
-                people,
-                cut(readText(fields.get("reason")), MAX_SUMMARY_CHARS));
+                Math.min(people, MAX_PEOPLE),
+                cut(readText(fields.get("reason")), MAX_SUMMARY_CHARS),
+                people);
     }
 
     private static boolean readBoolean(Object value) {

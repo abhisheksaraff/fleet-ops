@@ -43,6 +43,24 @@ record Correction(Optional<Integer> people, boolean morePeople, Optional<Inciden
     private static final Pattern NOT_ABOUT_THE_REPORT = Pattern.compile("\\b(rescued|saved|carry|carries|capacity|per|each|seats?|room for)\\b");
     private static final Pattern PART_OF_THEM = Pattern.compile("\\b(including|of whom|of them|among them)\\b.*");
 
+    /** Keeps the search for numbers fast in a very long report. */
+    private static final int MAX_SEARCHED_CHARS = 10_000;
+    /** Anyone a report may count; wider than {@link #PERSON}, because here a word only has to be recognised, not corrected. */
+    private static final String ANYONE = "(?:people|persons?|adults?|m[ea]n|wom[ea]n|boys?|girls?|child(?:ren)?|kids?|bab(?:y|ies)|infants?|toddlers?|seniors?|elderly|residents?|inhabitants|"
+            + "locals|citizens?|villagers?|hikers?|campers?|climbers?|skiers?|swimmers?|tourists?|visitors?|guests?|passengers?|drivers?|travell?ers?|workers?|miners?|farmers?|fishermen|"
+            + "employees?|staff|firefighters?|rescuers?|soldiers?|students?|pupils?|teachers?|patients?|nurses?|tenants?|occupants?|homeowners?|refugees?|evacuees?|survivors?|victims?|casualties|individuals?)";
+    private static final String IN_DANGER = "(?:stranded|trapped|stuck|missing|injured|hurt|wounded|homeless|displaced|unaccounted|starving|hungry|cut off|in danger|at risk|(?:need|needs|needing|awaiting|waiting for) (?:help|rescue|rescuing|food))";
+    /** Things that are counted in reports but are not people: "5 km from where people live". */
+    private static final String NOT_PEOPLE = "(?!\\s*(?:%|°|(?:km|kilomet\\w*|met(?:er|re)s?|m|cm|mm|miles?|mi|feet|foot|ft|degrees?|am|pm|percent|seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|"
+            + "homes?|houses?|buildings?|streets?|roads?|villages?|towns?|cars?|vehicles?|boats?|families|households|drones?|helicopters?|robo\\w*|units?|of (?:the|these|those|them))\\b))";
+    private static final Pattern COUNTED_PEOPLE = Pattern.compile(
+            "(?<!\\b(?:highway|route|road|street|magnitude|level|day|unit|number) )" + NUMBER + "(?![\\d.,:]*\\d)" + NOT_PEOPLE + "\\s+(?:[\\p{L}'-]+ ){0,3}?(?:" + ANYONE + "|" + IN_DANGER + ")\\b");
+    private static final Pattern PEOPLE_COUNTED = Pattern.compile(
+            "\\b(?:" + ANYONE + "|" + IN_DANGER + "|(?:group|family|party|crew|team|class) of)(?:(?: in danger| at risk| trapped| stranded| missing)? ?(?:is|are|=|:|-) ?| )(?:about |around |roughly |nearly |over |up to )?"
+                    + NUMBER + "(?![\\d.,:]*\\d)" + NOT_PEOPLE);
+    private static final Pattern ONE_PERSON = Pattern.compile(
+            "\\b(?:an?|one|the) (?:[\\p{L}'-]+ ){0,2}?(?:person|adult|man|woman|boy|girl|child|kid|baby|infant|toddler|senior|resident|villager|hiker|camper|climber|skier|swimmer|tourist|driver|worker|miner|farmer|firefighter|student|patient|survivor|victim)\\b");
+
     private static final Pattern COORDINATES = Pattern.compile("(-?\\d{1,3}\\.\\d+)\\s*°?\\s*([NnSs])?\\s*,\\s*(-?\\d{1,3}\\.\\d+)\\s*°?\\s*([EeWw]\\b)?");
     private static final Pattern PLACE = Pattern.compile(
             "\\b(?:[Ii]n|[Nn]ear|[Aa]t|[Tt]o|[Ii]s|[Bb]e|[Cc]lose to|[Oo]utside)\\s+(?:the (?:town|city|village|district) of )?(\\p{Lu}[\\p{L}'-]+(?:(?:, | )\\p{Lu}[\\p{L}'-]+){0,3})");
@@ -134,14 +152,21 @@ record Correction(Optional<Integer> people, boolean morePeople, Optional<Inciden
         return OLD_VALUE.matcher(text).replaceAll(" ");
     }
 
-    /** True if the text itself says how many people are in danger, so that the number is not just an estimate. */
-    static boolean statesPeople(String report) {
-        return PEOPLE.matcher(report.toLowerCase(Locale.ROOT)).find();
+    /** True if the text itself gives this number of people, alone or as the sum of its numbers, so that it is not just an estimate. */
+    static boolean statesPeople(String report, int people) {
+        String start = report.substring(0, Math.min(report.length(), MAX_SEARCHED_CHARS));
+        String text = COORDINATES.matcher(start).replaceAll(" ").toLowerCase(Locale.ROOT);
+        Set<Integer> numbers = new LinkedHashSet<>();
+        for (Pattern pattern : List.of(COUNTED_PEOPLE, PEOPLE_COUNTED)) {
+            pattern.matcher(text).results().forEach(m -> number(m.group(1), new LinkedHashSet<>()).ifPresent(numbers::add));
+        }
+        return numbers.contains(people) || numbers.size() > 1 && numbers.stream().mapToLong(Integer::longValue).sum() == people
+                || people == 1 && ONE_PERSON.matcher(text).find();
     }
 
-    /** True if the text itself names one of the four levels. */
-    static boolean statesSeverity(String report) {
-        return SEVERITY.matcher(report.toLowerCase(Locale.ROOT)).results().anyMatch(m -> ANY_LEVEL.matcher(m.group()).find());
+    /** True if the text itself gives the incident this severity. */
+    static boolean statesSeverity(String report, Severity severity) {
+        return readSeverity(report.toLowerCase(Locale.ROOT), true, false, new LinkedHashSet<>()).filter(severity::equals).isPresent();
     }
 
     static boolean statesCoordinates(String report) {

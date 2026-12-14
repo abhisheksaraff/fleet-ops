@@ -127,6 +127,16 @@ final class MessageReader {
             "\\b(?<way>increase|raise|reduce|decrease|lower|cut)\\b[^.]{0,30}?" + UNIT + "\\s+by\\s+" + NUMBER);
     private static final Pattern WITHOUT = Pattern.compile(
             "\\b(?:without|remove|cancel|skip|leave out|take out|get rid of|don't (?:use|send|bring|want|need)|do not (?:use|send|bring|want|need))\\s+(?:(?:any|the|all|all the|all of the)\\s+)*" + UNIT);
+    private static final String ANY_NUMBER = "(?:\\d+(?:\\.\\d+)?|(?:" + String.join("|", NUMBER_WORDS) + "|an?|no)\\b)";
+    private static final String OR = "\\s*(?:-|–|/|(?:,\\s*)?\\b(?:or|maybe|perhaps|possibly)\\b(?: (?:maybe|perhaps|possibly|even|just|only))?)\\s*";
+    private static final String BEFORE_UNIT = "\\s+(?:(?:more|extra|additional|another|fewer|less|of the|of|the|your|my|available|ready|other)\\s+)*" + UNIT;
+    /** Two numbers to choose from, where only the user can choose: "2 or 3 drones", "2-3 drones", "drones to 2 or 3", "2 drones or 3". */
+    private static final List<Pattern> ALTERNATIVES = List.of(
+            Pattern.compile("(?<![\\w.-])" + ANY_NUMBER + OR + ANY_NUMBER + BEFORE_UNIT),
+            Pattern.compile("\\bbetween " + ANY_NUMBER + " and " + ANY_NUMBER + BEFORE_UNIT),
+            Pattern.compile("(?<!\\b(?:change|reduce|cut|lower|raise|increase|decrease|drop|switch|go|bring|down|up) )(?<![\\w.-])" + ANY_NUMBER + " to " + ANY_NUMBER + BEFORE_UNIT),
+            Pattern.compile(UNIT + "(?:\\s+(?:count|number))?\\s*(?:(?:up|down)\\s+)?(?:to|=|:|at|by|should be|must be)\\s*(?:either )?" + ANY_NUMBER + "(?:" + OR + "| to )" + ANY_NUMBER),
+            Pattern.compile("(?<![\\w.-])" + ANY_NUMBER + BEFORE_UNIT + OR + ANY_NUMBER + "(?=\\s*(?:$|[.,;!?]|(?:please|and|with|then|if)\\b))"));
     private static final Pattern VAGUE_AMOUNT = Pattern.compile(
             "\\b(?:more|extra|additional|fewer|less|increase|reduce|decrease)\\s+(?:(?:the|number|of)\\s+)*" + UNIT);
     private static final Pattern AS_MANY = Pattern.compile("\\b(?:as many|max(?:imum)?(?: number of)?)\\s+" + UNIT);
@@ -153,6 +163,12 @@ final class MessageReader {
             Map.entry(Topic.PEOPLE, Pattern.compile("\\b(people|survivors?|victims?|persons?|casualties)\\b")),
             Map.entry(Topic.SEVERITY, Pattern.compile("\\bsever(e|ity)\\b|how (bad|serious)|\\burgent")),
             Map.entry(Topic.AUTHOR, Pattern.compile("who (made|planned|decided|wrote|chose)|\\b(an?|the|by|did|was) ai\\b|\\bgemini\\b")),
+            Map.entry(Topic.REALITY, Pattern.compile(
+                    "\\b(real|genuine|fictional|imaginary|pretend|make-believe|fake)\\b(?![ -](time|quick|fast|number|reason|problem|issue|question|cause|severity|location))|\\breal life\\b"
+                            + "|\\b(actual|physical|live) (drones?|helicopters?|robo-?dogs?|robots?|rovers?|units?|fleet|vehicles?|people|rescue|mission|team)\\b"
+                            + "|^(so |and |but |ok,? |okay,? )*(is|are|was|were) (this|it|that|these|those|they|everything|(all|any) of (this|it)|the \\w+)( all| just| only| really| actually| being)* (an? )?simulat"
+                            + "|^(so |and |but |ok,? |okay,? )*(is|are|was|were|do|does|did|have|has|will|would)\\b.{0,40}\\b(really|actually|physically)\\b.{0,40}\\b(send|sent|sending|fly|flying|flew|deploy(ed|ing)?|dispatch(ed|ing)?|launch(ed|ing)?|exists?|happen(ed|ing)?|rescu(e|ed|ing)|save[ds]?|going|there|out)\\b"
+                            + "|\\b(contact|call|alert|notif|dispatch|inform)\\w*\\b.{0,30}\\b(911|112|999|emergency services|police|fire (department|brigade)|authorities|coast ?guard|ambulances?)\\b")),
             Map.entry(Topic.SAFETY, Pattern.compile("\\bsafe(ty)?\\b|\\brisk|\\bchecks?\\b")),
             Map.entry(Topic.PLAN, Pattern.compile("\\bplan|\\bdrones?\\b|\\bhelicopters?\\b|\\brobo-?dogs?\\b|\\bpattern|\\bspiral|\\blawnmower|\\bincident|\\bmission\\b|\\brover\\b"))));
 
@@ -372,6 +388,9 @@ final class MessageReader {
             boolean suggestion = SUGGESTION.matcher(s).find();
             boolean request = POLITE_REQUEST.matcher(s).find();
             boolean question = (s.endsWith("?") || WH_QUESTION.matcher(s).find() || YES_NO_QUESTION.matcher(s).find()) && !suggestion && !request;
+            if (s.endsWith("?") && TOPICS.get(Topic.REALITY).matcher(s).find()) {
+                topics.add(Topic.REALITY); // also in "can you send real helicopters?", which is a request as well
+            }
             if (question || TELL_ME.matcher(s).find()) {
                 Set<Topic> asked = topicsOf(s);
                 topics.addAll(asked);
@@ -460,7 +479,7 @@ final class MessageReader {
             }
         });
         if (found.contains(Topic.REASON)) {
-            return EnumSet.of(Topic.REASON);
+            return found.contains(Topic.REALITY) ? EnumSet.of(Topic.REASON, Topic.REALITY) : EnumSet.of(Topic.REASON);
         }
         if (found.size() > 1) {
             found.remove(Topic.PLAN); // the others are more precise
@@ -508,6 +527,14 @@ final class MessageReader {
             boolean negative = s.matches(".*\\b(don't|do not|never)\\b.*");
             boolean found = false;
 
+            for (Pattern pattern : ALTERNATIVES) {
+                Matcher choice = pattern.matcher(s);
+                while (choice.find()) {
+                    unclear.add(kind(choice.group("unit")));
+                    found = true;
+                }
+                s = choice.replaceAll(" ");
+            }
             Matcher by = CHANGE_BY.matcher(s);
             while (by.find()) {
                 int sign = by.group("way").matches("increase|raise") ? 1 : -1;
@@ -668,11 +695,11 @@ final class MessageReader {
              "pattern": "lawnmower"|"spiral"|null,
              "people": integer|null, "type": "flood|famine|fire|earthquake"|null, "place": "place in words"|null,
              "severity": "low|moderate|high|critical"|null, "unused": "exact words from the message"|null,
-             "topic": "help|plan|reason|people|result|time|place|range|fleet|severity|author|safety"|null}
+             "topic": "help|plan|reason|people|result|time|place|range|fleet|severity|author|safety|reality"|null}
             Give numbers only for "change", only when the message states them, as the total wanted. \
             Give people, type, place and severity only for "correct", and only what the message states. \
             Give in "unused" any other fact that a "correct" message states and that fits none of these fields. \
-            Give a topic only for "question".
+            Give a topic only for "question"; "reality" is for whether the units, the people or the rescue are real.
             """;
 
     private Request askAi(String text, String situation, Request byRules) {

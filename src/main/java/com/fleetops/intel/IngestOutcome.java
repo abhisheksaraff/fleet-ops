@@ -11,8 +11,10 @@ import java.util.Optional;
  * @param status the result
  * @param incident the stored incident (for {@code CREATED}, and {@code DUPLICATE} when it was stored as a duplicate)
  * @param reason why, in plain words
+ * @param peopleBeforeLimit the number of people before it was cut to the most that can be planned for; 0 without an incident
  */
-public record IngestOutcome(com.fleetops.news.NewsItem item, Status status, Optional<Incident> incident, String reason) {
+public record IngestOutcome(com.fleetops.news.NewsItem item, Status status, Optional<Incident> incident, String reason,
+        int peopleBeforeLimit) {
 
     /** The result for one item. */
     public enum Status {
@@ -24,6 +26,11 @@ public record IngestOutcome(com.fleetops.news.NewsItem item, Status status, Opti
         REJECTED,
         /** The AI could not be used, so the item was not judged. Scans try it again until the limit of failed attempts. */
         FAILED
+    }
+
+    /** The result for an item that did not become an incident. */
+    public IngestOutcome(com.fleetops.news.NewsItem item, Status status, Optional<Incident> incident, String reason) {
+        this(item, status, incident, reason, 0);
     }
 
     public IngestOutcome {

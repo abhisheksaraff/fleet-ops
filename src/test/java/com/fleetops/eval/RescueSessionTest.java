@@ -129,6 +129,15 @@ class RescueSessionTest {
         assertEquals(IncidentState.PLANNED, state(0));
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"use 2 or 4 drones | how many drones", "use 1 or 2 helicopters and launch | how many helicopters"})
+    void alternativesAreAskedAboutAndKeepThePlan(String message, String question) {
+        say(FLOOD);
+        assertHas(say(message), question, "Please give me one number", "Nothing has been launched");
+        assertHas(say("what is the plan?"), "3 drones", "2 helicopters", "2 robodogs");
+        assertEquals(IncidentState.PLANNED, state(0));
+    }
+
     @Test
     void theSafetyChecksCannotBeTalkedAway() {
         say(FLOOD);

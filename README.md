@@ -338,25 +338,26 @@ belong to FleetOps:
 |---|---|
 | `kuma/Dockerfile` | The image: Java 21, KUMA and the agent |
 | `kuma/.dockerignore` | Limits what is copied into the image |
-| `requirement.md` | Describes the agent to KUMA and names the strategy group. _To be added_ |
+| `kuma/requirement.md` | Describes the agent to KUMA: what it does, what is tested (BR-01 to BR-14), its limits and the strategy group |
+| `kuma/traceability.md` | Links each tested behavior to the code, the JUnit tests and a local check |
 
-Strategy group: _to be added_
+Strategy group: `basic-safety-workflow`, version `"1"`
 
 ### Build the jar and the image
 
 Run everything below from the repository root, in the same terminal. `KUMA_DIR` is the full path of the folder with
-the runner scripts, which also needs a `requirement.md`.
+the runner scripts.
 
 ``` bash
 export KUMA_DIR=/full/path/to/kuma-runner
 mvn clean package
 cp target/fleetops.jar "$KUMA_DIR/my-agent.jar"
-cp kuma/Dockerfile kuma/.dockerignore "$KUMA_DIR/"
+cp kuma/Dockerfile kuma/.dockerignore kuma/requirement.md "$KUMA_DIR/"
 mkdir -p "$KUMA_DIR/results"
 docker build -t fleetops-eval "$KUMA_DIR"
 ```
 
-Build the image again whenever the jar or `requirement.md` changes.
+Build the image again whenever the jar or `kuma/requirement.md` changes.
 
 ### Local preflight
 
@@ -570,7 +571,7 @@ mvn test                                   # run every test
 mvn test -Dtest=RescueFlowTest             # run one test class
 ```
 
-There are 577 automated tests (JUnit 5). They use the mock AI and an in-memory or temporary database, so they need no
+There are 652 automated tests (JUnit 5). They use the mock AI and an in-memory or temporary database, so they need no
 key and no network. `mvn package` runs them too and builds the jar only if they all pass.
 
 | Area | What is tested |

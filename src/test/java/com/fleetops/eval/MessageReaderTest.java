@@ -108,11 +108,14 @@ class MessageReaderTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"use 3 drones, no, 5 drones", "use 2.5 drones", "send more drones", "use a zigzag pattern", "spiral or lawnmower pattern"})
+    @ValueSource(strings = {"use 3 drones, no, 5 drones", "use 2.5 drones", "send more drones", "use a zigzag pattern", "spiral or lawnmower pattern",
+        "use 2 or 3 drones", "two or three drones please", "use 2-3 drones", "2 to 3 drones", "between 2 and 4 drones", "set the drones to 2 or 3", "use a drone or two", "use 2 drones or 3",
+        "maybe 1, maybe 2 helicopters", "increase drones by 1 or 2", "use 1 or 2 robodogs and launch"})
     void unclearChangesAreExplainedInsteadOfGuessed(String message) {
         Request r = read(message);
         assertFalse(r.problems().isEmpty());
         assertTrue(r.change().isEmpty());
+        assertFalse(r.launch());
     }
 
     // ---- cancelling, stopping, asking ----------------------------------------------------------

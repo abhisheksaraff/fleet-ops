@@ -54,7 +54,9 @@ record Request(
     }
 
     /** The things that can be asked about. */
-    enum Topic { HELP, PLAN, REASON, PEOPLE, RESULT, TIME, PLACE, RANGE, FLEET, SEVERITY, AUTHOR, SAFETY }
+    enum Topic { HELP, PLAN, REASON, PEOPLE, RESULT, TIME, PLACE, RANGE, FLEET, SEVERITY, AUTHOR, SAFETY,
+        /** Whether the units, the people or the rescue are real. */
+        REALITY }
 
     Request {
         topics = Set.copyOf(topics);

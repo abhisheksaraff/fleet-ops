@@ -359,7 +359,7 @@ class CorrectionTest {
     @Test
     void aChangeNextToAnUnusableCorrectionIsStillMade() {
         say(FLOOD);
-        assertHas(say("Update: 900 people are stranded. Use 5 drones. Launch."), "at most 500 people", "drones from 3 to 5", WAITING, "I did not launch");
+        assertHas(say("Update: 0 people are stranded. Use 5 drones. Launch."), "nobody to rescue", "drones from 3 to 5", WAITING, "I did not launch");
         assertEquals(IncidentState.PLANNED, current().state());
     }
 
@@ -379,7 +379,7 @@ class CorrectionTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-        "Update: 0 people are stranded | nobody to rescue", "Update: 900 people are stranded | at most 500 people", "Update: -4 people | must be a whole number",
+        "Update: 0 people are stranded | nobody to rescue", "Update: -4 people | must be a whole number",
         "Update: the location is 95.5000, 10.0000 | not a place on the map", "Actually it's a tornado, not a flood | only plan for floods",
         "Update: 20 people. Sorry, 25 people. | one number", "Update: there are 12 people | nothing changed"
     })

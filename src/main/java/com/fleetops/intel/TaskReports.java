@@ -34,8 +34,14 @@ public final class TaskReports {
      * @param status the result
      * @param incident the incident, when there is one (always present for {@code VERIFIED})
      * @param reason why, in plain words
+     * @param peopleBeforeLimit the number of people before it was cut to the most that can be planned for; 0 if it was not read now
      */
-    public record Submission(Status status, Optional<Incident> incident, String reason) {
+    public record Submission(Status status, Optional<Incident> incident, String reason, int peopleBeforeLimit) {
+
+        /** The result for a report that did not become a new incident. */
+        public Submission(Status status, Optional<Incident> incident, String reason) {
+            this(status, incident, reason, 0);
+        }
 
         /** The result for one report. */
         public enum Status {
@@ -82,10 +88,10 @@ public final class TaskReports {
         IngestOutcome outcome = intelligence.ingest(item);
         switch (outcome.status()) {
             case CREATED:
-                return new Submission(Submission.Status.VERIFIED, outcome.incident(), outcome.reason());
+                return new Submission(Submission.Status.VERIFIED, outcome.incident(), outcome.reason(), outcome.peopleBeforeLimit());
             case DUPLICATE:
                 if (outcome.incident().isPresent()) {
-                    return new Submission(Submission.Status.DUPLICATE, outcome.incident(), outcome.reason());
+                    return new Submission(Submission.Status.DUPLICATE, outcome.incident(), outcome.reason(), outcome.peopleBeforeLimit());
                 }
                 Optional<Incident> stored = repository.findBySourceUrl(item.url());
                 if (stored.isPresent() && stored.get().state() == IncidentState.VERIFIED) {

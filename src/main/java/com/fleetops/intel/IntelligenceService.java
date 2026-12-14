@@ -164,9 +164,10 @@ public final class IntelligenceService {
             Incident original = sameEvent.get();
             return new IngestOutcome(item, IngestOutcome.Status.DUPLICATE, Optional.of(incident), String.format(Locale.ROOT,
                     "same event as incident #%s, %.1f km away", original.id().map(String::valueOf).orElse("?"),
-                    original.area().center().distanceKmTo(center)));
+                    original.area().center().distanceKmTo(center)), assessment.peopleBeforeLimit());
         }
-        return new IngestOutcome(item, IngestOutcome.Status.CREATED, Optional.of(incident), "verified" + because(assessment));
+        return new IngestOutcome(item, IngestOutcome.Status.CREATED, Optional.of(incident), "verified" + because(assessment),
+                assessment.peopleBeforeLimit());
     }
 
     private Optional<Incident> findSameEvent(Incident candidate) {

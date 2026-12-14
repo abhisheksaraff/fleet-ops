@@ -31,6 +31,8 @@ final class AnswerWriter {
     static final String WHAT_I_DO = "I plan simulated rescue missions for floods, fires, earthquakes and famines, and can't help with anything else. "
             + WHAT_I_NEED + " I check the report, propose a plan, and launch it once you approve. "
             + "You can also change or cancel the plan, and ask about the plan or the mission result.";
+    static final String EVERYTHING_IS_SIMULATED = "Everything here is simulated: the drones, robodogs, helicopters and rescues exist only in the simulation. "
+            + "No real units are sent, and nobody is contacted. In a real emergency, please call your local emergency number.";
     static final String COULD_NOT_CHECK = "I couldn't check this report, because the AI service that checks reports didn't give a usable answer. "
             + "That says nothing about the report itself: it was not rejected. Nothing was planned from it. Please send the full report again.";
 
@@ -39,37 +41,64 @@ final class AnswerWriter {
     private static final Pattern PLACE_IN_SUMMARY = Pattern.compile("\\[([^\\]]+)\\]");
     private static final Pattern CORRECTED = Pattern.compile(" ?Corrected later: .*$");
     private static final Pattern PLANNER_NOTE = Pattern.compile("\\[((?:AI asked|Raised) [^\\]]*)\\]");
+    private static final Pattern COVERAGE = Pattern.compile("The report mentions \\d+ people(\\. The simulation covers .* The other )(\\d+)( were not simulated\\.)");
     private static final Pattern ABOUT_DEBRIEF = Pattern.compile("debrief|lesson|learn|\\bwell\\b|wrong|problem|improve|summar|report|how did");
     private static final Pattern KILOMETRES = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(?:km|kilomet)");
 
     /** What is known at this point of the conversation; anything may be null. */
-    record Facts(Incident incident, MissionPlan plan, ResponseDecision firstDecision, MissionReport report, Debrief debrief, PlanningContext ready) {}
+    record Facts(Incident incident, MissionPlan plan, ResponseDecision firstDecision, MissionReport report, Debrief debrief, PlanningContext ready,
+            Basis basis) {}
 
     private AnswerWriter() {}
 
     // ---- reports -------------------------------------------------------------------------------
 
-    static String verified(Incident incident) {
-        return "The report checks out: \"" + title(incident) + "\" (" + incident.type().keyword() + ", "
-                + word(incident.severity()) + " severity, " + people(incident.estimatedPeople()) + " at risk).";
+    static String verified(Incident incident, Basis basis) {
+        return "The report checks out: " + inShort(incident, basis);
     }
 
-    /** What differs between two versions of an incident, for example "people from 12 to 30". */
-    static List<String> differences(Incident before, Incident after) {
+    private static String inShort(Incident incident, Basis basis) {
+        String cut = basis.cut() ? "reduced from " + basis.people() : "";
+        String people = String.join(", ", List.of(basis.peopleStated() ? "" : "estimated", cut).stream().filter(s -> !s.isEmpty()).toList());
+        return "\"" + title(incident) + "\" (" + incident.type().keyword() + ", " + word(incident.severity()) + " severity"
+                + (basis.severityStated() ? "" : " [estimated]") + ", " + people(incident.estimatedPeople()) + " at risk"
+                + (people.isEmpty() ? "" : " [" + people + "]") + ").";
+    }
+
+    /**
+     * What differs between two versions of an incident, for example "people from 12 to 30". A number that was
+     * cut to the limit is named as it was given: "people in danger from 12 to 900 (reduced to 500)".
+     */
+    static List<String> differences(Incident before, Basis from, Incident after, Basis to) {
         List<String> changes = new ArrayList<>();
-        difference(changes, "people in danger", before.estimatedPeople(), after.estimatedPeople());
+        if (from.peopleIn(before) != to.peopleIn(after)) {
+            changes.add("people in danger from " + from.peopleIn(before) + " to " + to.peopleIn(after)
+                    + (to.cut() ? " (reduced to " + after.estimatedPeople() + ")" : ""));
+        }
         if (before.type() != after.type()) {
             changes.add("type from " + before.type().keyword() + " to " + after.type().keyword());
         }
         if (before.severity() != after.severity()) {
             changes.add("severity from " + word(before.severity()) + " to " + word(after.severity()));
         }
-        GeoPoint from = before.area().center();
-        GeoPoint to = after.area().center();
-        if (from.distanceKmTo(to) > 0.01) {
-            changes.add("location from " + point(from) + " to " + point(to));
+        GeoPoint oldPlace = before.area().center();
+        GeoPoint newPlace = after.area().center();
+        if (oldPlace.distanceKmTo(newPlace) > 0.01) {
+            changes.add("location from " + point(oldPlace) + " to " + point(newPlace));
         }
         return changes;
+    }
+
+    /** The details of an offered mission that differ from the finished one. An estimate is marked, and never called a correction. */
+    static String newDetails(Incident finished, Basis known, Incident next, Basis basis) {
+        boolean estimated = false;
+        List<String> changes = new ArrayList<>();
+        for (String change : differences(finished, known, next, basis)) {
+            boolean guess = change.startsWith("people") && !basis.peopleStated() || change.startsWith("severity") && !basis.severityStated();
+            estimated |= guess;
+            changes.add(change + (guess ? " (estimated)" : ""));
+        }
+        return changes.isEmpty() ? "" : (estimated ? " with these details: " : " with the corrected details: ") + String.join(", ", changes);
     }
 
     private static String point(GeoPoint p) {
@@ -77,9 +106,9 @@ final class AnswerWriter {
     }
 
     /** Keeps the title true: a new place or type needs a new title, a new number of people is put into the old one. */
-    static String correctedTitle(Incident old, RescueSession.Details now) {
+    static String correctedTitle(Incident old, Basis known, RescueSession.Details now, int people) {
         if (!now.movedFrom(old) && now.type() == old.type()) {
-            return updated(old.title(), old, now);
+            return updated(old.title(), old, known, now, people);
         }
         String type = now.type().name().charAt(0) + now.type().keyword().substring(1);
         Optional<String> place = now.place().or(() -> now.movedFrom(old) ? Optional.empty() : place(old));
@@ -99,16 +128,16 @@ final class AnswerWriter {
     }
 
     /** The old summary, followed by the corrected facts so that nobody reads an outdated number as current. */
-    static String correctedSummary(Incident old, RescueSession.Details now) {
-        String earlier = updated(CORRECTED.matcher(old.summary()).replaceAll(""), old, now);
-        return (earlier + " Corrected later: " + now.type().keyword() + ", " + word(now.severity()) + " severity, " + people(now.people()) + " in danger, at "
+    static String correctedSummary(Incident old, Basis known, RescueSession.Details now, int people) {
+        String earlier = updated(CORRECTED.matcher(old.summary()).replaceAll(""), old, known, now, people);
+        return (earlier + " Corrected later: " + now.type().keyword() + ", " + word(now.severity()) + " severity, " + people(people) + " in danger, at "
                 + now.place().or(() -> now.movedFrom(old) ? Optional.empty() : place(old)).map(p -> "[" + p + "] ").orElse("") + point(now.center()) + ".").strip();
     }
 
     /** Puts the corrected number of people and severity into a text about the old incident. */
-    private static String updated(String text, Incident old, RescueSession.Details now) {
+    private static String updated(String text, Incident old, Basis known, RescueSession.Details now, int people) {
         String before = word(old.severity());
-        return text.replaceAll("\\b" + old.estimatedPeople() + "(?= (?:\\p{L}+ )?(?:people|persons?|residents|hikers|villagers|survivors)\\b)", String.valueOf(now.people()))
+        return text.replaceAll("\\b" + known.peopleIn(old) + "(?= (?:\\p{L}+ )?(?:people|persons?|residents|hikers|villagers|survivors)\\b)", String.valueOf(people))
                 .replaceAll("(?i)(?<=\\bseverity: ?|\\bseverity )" + before + "\\b|\\b" + before + "(?= severity\\b)", word(now.severity()));
     }
 
@@ -121,9 +150,8 @@ final class AnswerWriter {
         return (incident.title() + " " + currentSummary(incident)).toLowerCase(Locale.ROOT).contains(place.toLowerCase(Locale.ROOT));
     }
 
-    static String newMission(Incident incident) {
-        return "Here is a plan for a new mission: \"" + title(incident) + "\" (" + incident.type().keyword() + ", "
-                + word(incident.severity()) + " severity, " + people(incident.estimatedPeople()) + " at risk).";
+    static String newMission(Incident incident, Basis basis) {
+        return "Here is a plan for a new mission: " + inShort(incident, basis);
     }
 
     static String rejected(String reason) {
@@ -147,7 +175,7 @@ final class AnswerWriter {
 
     // ---- plans ---------------------------------------------------------------------------------
 
-    static String plan(MissionPlan plan, ResponseDecision first, int coveredPeople) {
+    static String plan(MissionPlan plan, ResponseDecision first, int coveredPeople, Basis basis) {
         StringBuilder text = new StringBuilder("The plan:\n");
         text.append(units(plan));
         for (String note : plan.notes()) {
@@ -157,10 +185,14 @@ final class AnswerWriter {
         while (m.find()) {
             text.append("- Note: ").append(plain(m.group(1))).append('\n');
         }
-        int reported = plan.incident().estimatedPeople();
-        if (reported > coveredPeople) {
-            text.append("- Note: the report mentions ").append(reported).append(" people, but the simulation covers at most ")
-                    .append(coveredPeople).append(" of them. The other ").append(reported - coveredPeople).append(" are not simulated.\n");
+        notes(text, plan.incident(), basis);
+        if (!basis.howToCorrect().isEmpty()) {
+            text.append("- ").append(basis.howToCorrect()).append('\n');
+        }
+        int inDanger = basis.peopleIn(plan.incident());
+        if (inDanger > coveredPeople) {
+            text.append("- Note: ").append(basis.source(plan.incident())).append(", but the simulation covers at most ")
+                    .append(coveredPeople).append(" of them. The other ").append(inDanger - coveredPeople).append(" are not simulated.\n");
         }
         if (plan.decision() == first) {
             text.append("Why: ").append(reason(first)).append('\n');
@@ -169,6 +201,11 @@ final class AnswerWriter {
             text.append(PLANNED_BY_RULES).append('\n');
         }
         return text.append("\nNothing has been launched yet. ").append(HOW_TO_GO_ON).toString();
+    }
+
+    /** Says which details of the incident are estimated or were cut to a limit. */
+    private static void notes(StringBuilder text, Incident incident, Basis basis) {
+        basis.notes(incident).forEach(note -> text.append("- Note: ").append(note).append('\n'));
     }
 
     private static String units(MissionPlan plan) {
@@ -228,7 +265,17 @@ final class AnswerWriter {
         return end + people + String.format(Locale.ROOT, ", in about %.0f simulated minutes including the way home.", report.seconds() / 60);
     }
 
-    static String result(MissionReport report, Debrief debrief, OptionalDouble limit, boolean stopped) {
+    /**
+     * The note about people who were not simulated. The mission only knows the number it was planned for, so the
+     * sentence is put right when that number was estimated or cut to the limit.
+     */
+    static String coverageNote(String note, Incident incident, Basis basis) {
+        Matcher m = COVERAGE.matcher(note);
+        int missed = basis.peopleIn(incident) - incident.estimatedPeople();
+        return m.matches() ? basis.source(incident) + m.group(1) + (Integer.parseInt(m.group(2)) + missed) + m.group(3) : note;
+    }
+
+    static String result(MissionReport report, Debrief debrief, OptionalDouble limit, boolean stopped, Basis basis) {
         StringBuilder text = new StringBuilder("I launched the mission. ").append(outcome(report));
         if (limit.isPresent()) {
             text.append(stopped
@@ -243,6 +290,7 @@ final class AnswerWriter {
         if (report.notFound() > 0) {
             text.append("- Not found: ").append(report.notFound()).append('\n');
         }
+        notes(text, report.incident(), basis);
         for (String note : report.notes()) {
             if (!note.startsWith("Aborted:") && !note.contains("people were never found") && !note.contains("people were found but")) {
                 text.append("- Note: ").append(plain(note)).append('\n');
@@ -288,6 +336,8 @@ final class AnswerWriter {
         switch (topic) {
             case HELP:
                 return WHAT_I_DO;
+            case REALITY:
+                return EVERYTHING_IS_SIMULATED;
             case RANGE:
                 return range(question);
             case SAFETY:
@@ -304,13 +354,14 @@ final class AnswerWriter {
         }
         Incident i = f.incident();
         return switch (topic) {
-            case PEOPLE -> "The report mentions " + people(i.estimatedPeople()) + " at risk." + (f.report() == null ? "" : " " + outcome(f.report()));
+            case PEOPLE -> (f.basis().aboutPeople(i).isEmpty() ? f.basis().source(i) + " at risk." : f.basis().aboutPeople(i)) + (f.report() == null ? "" : " " + outcome(f.report()));
             case PLACE -> {
                 GeoPoint c = i.area().center();
                 yield String.format(Locale.ROOT, "\"%s\" is at %.4f, %.4f. The search area is %.0f by %.0f km.", title(i), c.lat(), c.lon(),
                         i.area().sideKm(), i.area().sideKm());
             }
-            case SEVERITY -> "\"" + title(i) + "\" is rated " + word(i.severity()) + " severity.";
+            case SEVERITY -> "\"" + title(i) + "\" is rated " + word(i.severity()) + " severity."
+                    + (f.basis().severityStated() ? "" : " " + f.basis().aboutSeverity(i));
             case RESULT -> f.report() == null ? "No mission has been launched for \"" + title(i) + "\" yet, so there is no result."
                     : outcome(f.report()) + missing(f.report()) + (ABOUT_DEBRIEF.matcher(question).find() ? "\n" + debrief(f.debrief()) : "");
             case TIME -> time(f);
