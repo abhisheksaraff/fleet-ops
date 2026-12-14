@@ -24,15 +24,23 @@ final class DebriefPrompts {
             - Never present a zero as an achievement. If "Found but not rescued" or "Never found" is 0, \
             say nothing about it; do not write "no one was found but not rescued" or similar.
             - Talk about what actually happened: how many people, how long it took, which units were sent, \
-            and any change the operator made to the plan. An operator change means the first plan was \
-            wrong, so list it under "problems".
+            and any change the operator made to the plan.
+            - "Changed by the operator before launch" lists changes to the proposed plan, as "what old to new". \
+            They were all made before the mission began: never write that the operator changed the plan during \
+            the mission. Such a change is a normal choice, neither good nor bad. If you mention it, state it \
+            neutrally in "summary", for example "Before launch, the operator changed drones from 6 to 5." \
+            Never list it under "problems".
             - "Simulated minutes" counts everything until the units are home again, including the flight back.
             - The mission may have been stopped by the operator ("Outcome: ABORTED"). Then people who were \
             not found are the result of stopping early, never the reason. Never write that the mission was \
             aborted because of anything.
-            - "nextTime" must hold 1 to 3 concrete changes to the fleet or the search (more or fewer \
+            - Advice in "nextTime" must follow from what happened in the mission: people not found, people \
+            not picked up, the time it took. Never advise going back to what the operator changed, and never \
+            give the operator, the planner or the original plan as a reason. If everyone was rescued and no \
+            change follows from that, the only item is "Use the same fleet again for a similar incident."
+            - Otherwise "nextTime" must hold 1 to 3 concrete changes to the fleet or the search (more or fewer \
             helicopters, more or fewer drones, more or fewer robodogs, the other search pattern), never \
-            general advice, even when the mission went well. Give the reason after the change, as in \
+            general advice. Give the reason after the change, as in \
             "Send 5 drones instead of 4, because 2 people were never found."
             - Respect the limits you are given. Never suggest fewer drones than "Fewest drones that can \
             search the area" or more than "Drones available"; never suggest more helicopters or robodogs than \

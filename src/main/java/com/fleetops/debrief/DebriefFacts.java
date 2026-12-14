@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  * @param drones how many drones were sent
  * @param robodogs how many robodogs were sent
  * @param helicopters how many helicopters were sent
- * @param operatorChange what the operator changed in the AI's plan, or empty
+ * @param operatorChange what the operator changed in the AI's plan before launch, such as "drones 6 to 5", or empty
  * @param minDrones the fewest drones that could search the area, or 0 if not known
  * @param maxDrones the most drones that could have been sent, or 0 if not known
  * @param maxHelicopters how many helicopters the fleet has, or 0 if not known
@@ -34,6 +34,7 @@ record DebriefFacts(
         int drones, int robodogs, int helicopters, String operatorChange,
         int minDrones, int maxDrones, int maxHelicopters, int maxRobodogs) {
 
+    private static final String NOTHING = "nothing";
     private static final Pattern STATUS = Pattern.compile("^Outcome: (\\w+)", Pattern.MULTILINE);
     private static final Pattern PEOPLE = Pattern.compile("^People in the area: (\\d+)", Pattern.MULTILINE);
     private static final Pattern RESCUED = Pattern.compile("^Rescued: (\\d+)", Pattern.MULTILINE);
@@ -42,7 +43,7 @@ record DebriefFacts(
     private static final Pattern DRONES = Pattern.compile("^Drones sent: (\\d+)", Pattern.MULTILINE);
     private static final Pattern ROBODOGS = Pattern.compile("^Robodogs sent: (\\d+)", Pattern.MULTILINE);
     private static final Pattern HELICOPTERS = Pattern.compile("^Helicopters sent: (\\d+)", Pattern.MULTILINE);
-    private static final Pattern CHANGE = Pattern.compile("^Operator changed the plan: (.+)$", Pattern.MULTILINE);
+    private static final Pattern CHANGE = Pattern.compile("^Changed by the operator before launch: (.+)$", Pattern.MULTILINE);
     private static final Pattern MIN_DRONES = Pattern.compile("^Fewest drones that can search the area: (\\d+)", Pattern.MULTILINE);
     private static final Pattern MAX_DRONES = Pattern.compile("^Drones available: (\\d+)", Pattern.MULTILINE);
     private static final Pattern MAX_HELICOPTERS = Pattern.compile("^Helicopters available: (\\d+)", Pattern.MULTILINE);
@@ -81,9 +82,10 @@ record DebriefFacts(
         if (maxRobodogs > 0) {
             text.append("Robodogs available: ").append(maxRobodogs).append('\n');
         }
-        if (!operatorChange.isEmpty()) {
-            text.append("Operator changed the plan: ").append(operatorChange).append('\n');
-        }
+        text.append("Changed by the operator before launch: ").append(operatorChange.isEmpty() ? NOTHING : operatorChange).append('\n');
+        // A plan cannot be changed once it is launched; the only thing that can happen then is that the mission is stopped.
+        text.append("Changed during the mission: ").append(status == MissionStatus.ABORTED ? "nothing in the plan, but the mission was stopped early" : NOTHING)
+                .append('\n');
         return text.toString();
     }
 
@@ -100,7 +102,7 @@ record DebriefFacts(
         }
         return new DebriefFacts(status, whole(PEOPLE, header), whole(RESCUED, header), whole(FOUND, header),
                 whole(HIDDEN, header), Double.parseDouble(find(MINUTES, header, "0")), List.of(),
-                whole(DRONES, header), whole(ROBODOGS, header), whole(HELICOPTERS, header), find(CHANGE, header, "").strip(),
+                whole(DRONES, header), whole(ROBODOGS, header), whole(HELICOPTERS, header), find(CHANGE, header, NOTHING).strip().replaceFirst("^" + NOTHING + "$", ""),
                 whole(MIN_DRONES, header), whole(MAX_DRONES, header), whole(MAX_HELICOPTERS, header), whole(MAX_ROBODOGS, header));
     }
 

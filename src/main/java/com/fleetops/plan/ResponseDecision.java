@@ -2,8 +2,13 @@ package com.fleetops.plan;
 
 import com.fleetops.strategy.SearchStrategy;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * How big a response to send, and how to search.
@@ -38,15 +43,32 @@ public record ResponseDecision(
         this(drones, strategy, helicopters, 0, rationale, plannedBy);
     }
 
-    /** What the operator changed in the AI's plan, such as "drones 3 to 5, robodogs 1 to 2", if anything. */
-    public java.util.Optional<String> operatorChanges() {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\[Operator changed ([^\\]]*?)\\.\\]").matcher(rationale);
-        String last = null;
-        while (m.find()) {
-            last = m.group(1);
+    /**
+     * What the operator changed in the AI's plan, such as "drones 3 to 5, robodogs 1 to 2", if anything. After
+     * several changes it is the difference between the planner's own choice and this decision.
+     */
+    public Optional<String> operatorChanges() {
+        Map<String, String> planned = new LinkedHashMap<>();
+        Matcher edit = OPERATOR_EDIT.matcher(rationale);
+        while (edit.find()) {
+            Matcher change = ONE_CHANGE.matcher(edit.group(1));
+            while (change.find()) {
+                planned.putIfAbsent(change.group(1), change.group(2));
+            }
         }
-        return java.util.Optional.ofNullable(last);
+        Map<String, String> now = Map.of("drones", String.valueOf(drones), "search pattern", strategy.name(),
+                "helicopters", String.valueOf(helicopters), "robodogs", String.valueOf(robodogs));
+        List<String> changes = new ArrayList<>();
+        planned.forEach((what, before) -> {
+            if (!before.equals(now.get(what))) {
+                changes.add(what + " " + before + " to " + now.get(what));
+            }
+        });
+        return changes.isEmpty() ? Optional.empty() : Optional.of(String.join(", ", changes));
     }
+
+    private static final Pattern OPERATOR_EDIT = Pattern.compile("\\[Operator changed ([^\\]]*?)\\.\\]");
+    private static final Pattern ONE_CHANGE = Pattern.compile("(drones|search pattern|helicopters|robodogs) (\\S+) to ");
 
     public ResponseDecision withDrones(int newDrones) {
         return new ResponseDecision(newDrones, strategy, helicopters, robodogs, rationale, plannedBy);

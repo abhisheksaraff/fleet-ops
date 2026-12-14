@@ -57,7 +57,8 @@
   `LlmResponsePlanner` raises it to one and notes this in the plan.
 - **Debriefs only claim what happened.** `MissionReport` carries the units sent and any operator change to the plan,
   `DebriefFacts` hands them to the AI with the counts, `LlmDebriefer` rejects an answer with no next-time items
-  (one repair attempt, then the rules debrief) and drops claims about zero counts.
+  (one repair attempt, then the rules debrief) and drops claims about zero counts. `OperatorChanges` rejects an answer
+  the same way if it says the plan was changed during the mission, calls the change a problem or advises undoing it.
 - **Deterministic simulation.** Fixed one-second ticks and a seeded random generator make runs repeatable.
 - **Per-unit command lanes.** Commands for one unit run in order; different units run in parallel; a failed
   command cancels the rest of that unit's lane. `abort` cancels everything and brings units home.

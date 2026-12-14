@@ -63,6 +63,9 @@ public final class LlmDebriefer extends AbstractDebriefer {
         if (next.stream().allMatch(String::isBlank)) {
             throw new BadAnswerException("\"nextTime\" must hold at least one concrete change to the fleet or the search");
         }
+        OperatorChanges.of(facts).misreportedIn(summary, list(fields, "wentWell"), list(fields, "problems"), next).ifPresent(wrong -> {
+            throw new BadAnswerException(wrong);
+        });
         // Advice that this fleet cannot follow (fewer drones than the area needs, the number already sent, more
         // units than exist) is dropped; if nothing usable is left, the fixed rules supply the lessons.
         List<String> usable = next.stream()

@@ -25,6 +25,15 @@ final class DebriefRules {
     }
 
     static String summary(DebriefFacts f) {
+        return outcome(f) + (f.operatorChange().isEmpty() ? "" : " Before launch, the operator changed " + inWords(f.operatorChange()) + ".");
+    }
+
+    /** "drones 6 to 5" becomes "drones from 6 to 5". */
+    private static String inWords(String change) {
+        return change.replaceAll("\\b(drones|helicopters|robodogs) (\\S+) to ", "$1 from $2 to ").replaceAll("\\bsearch pattern (\\S+) to ", "the search pattern from $1 to ");
+    }
+
+    private static String outcome(DebriefFacts f) {
         String time = minutes(f.minutes());
         if (f.people() == 0) {
             return "The mission ended after " + time + " with nobody reported in the area.";
@@ -52,10 +61,7 @@ final class DebriefRules {
 
     private static List<String> problems(DebriefFacts f) {
         List<String> out = new ArrayList<>(f.notes());
-        if (!f.operatorChange().isEmpty()) {
-            out.add("The operator had to change the plan: " + f.operatorChange() + ".");
-        }
-        if (out.isEmpty() || (out.size() == 1 && !f.operatorChange().isEmpty())) {
+        if (out.isEmpty()) {
             if (f.foundNotRescued() > 0) {
                 out.add(f.foundNotRescued() + " " + people(f.foundNotRescued()) + " " + was(f.foundNotRescued()) + " found but not picked up.");
             }
@@ -73,7 +79,7 @@ final class DebriefRules {
         List<String> out = new ArrayList<>();
         boolean moreDrones = f.maxDrones() == 0 || f.drones() < f.maxDrones();
         boolean moreHelicopters = f.maxHelicopters() == 0 || f.helicopters() < f.maxHelicopters();
-        boolean fewerDrones = f.drones() > Math.max(1, f.minDrones());
+        boolean fewerDrones = f.drones() > Math.max(1, f.minDrones()) && !OperatorChanges.of(f).movesBack("drone", -1);
         if (f.foundNotRescued() > 0) {
             out.add(moreHelicopters
                     ? "Send more helicopters so everyone who is found can be picked up."
@@ -86,9 +92,6 @@ final class DebriefRules {
         }
         if (f.status() == MissionStatus.ABORTED && f.rescued() < f.people()) {
             out.add("Plan the incident again to reach the people who are left.");
-        }
-        if (!f.operatorChange().isEmpty()) {
-            out.add("Have the planner choose the operator's numbers from the start, so the first plan can be launched as it is.");
         }
         if (out.isEmpty() && f.people() > 0 && f.rescued() == f.people()) {
             out.add(fewerDrones
@@ -140,6 +143,23 @@ final class DebriefRules {
             }
         }
         return true;
+    }
+
+    /** How many more ({@code > 0}) or fewer ({@code < 0}) units of a kind a suggestion asks for; 0 if it does not say. */
+    static int direction(String item, String unit, DebriefFacts f) {
+        String text = item.toLowerCase(Locale.ROOT);
+        Matcher m = UNIT_COUNT.matcher(text);
+        while (m.find()) {
+            if (!m.group(3).equals(unit) || OLD_NUMBER.matcher(text.substring(0, m.start())).matches()) {
+                continue;
+            }
+            String how = m.group(2) == null ? "" : m.group(2).strip();
+            return how.equals("fewer") || m.group(4) != null ? -1 : !how.isEmpty() ? 1 : Integer.signum(number(m.group(1)) - sent(f, unit));
+        }
+        if (Pattern.compile("\\b(?:fewer|less|reduce|cut)\\b[^.]{0,25}\\b" + unit + "s?\\b").matcher(text).find()) {
+            return -1;
+        }
+        return Pattern.compile("\\b(?:more|additional|extra|increase|raise)\\b[^.]{0,25}\\b" + unit + "s?\\b").matcher(text).find() ? 1 : 0;
     }
 
     private static boolean allowed(DebriefFacts f, String unit, int target, int sent) {

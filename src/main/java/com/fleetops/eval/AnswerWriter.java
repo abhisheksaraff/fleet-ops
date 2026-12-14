@@ -359,7 +359,7 @@ final class AnswerWriter {
 
     private static String changedByYou(Facts f) {
         String changes = f.plan() != null ? f.plan().decision().operatorChanges().orElse("") : f.report() != null ? f.report().operatorChange() : "";
-        return changes.isEmpty() ? "" : " You changed it afterwards; the last change was " + changes + ".";
+        return changes.isEmpty() ? "" : " You changed it afterwards: " + changes + ".";
     }
 
     private static String time(Facts f) {
