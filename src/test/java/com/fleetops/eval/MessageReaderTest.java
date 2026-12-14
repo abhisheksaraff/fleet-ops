@@ -119,7 +119,7 @@ class MessageReaderTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-        "cancel | CANCEL", "Cancel the plan please | CANCEL", "never mind | CANCEL", "Call off the mission. | CANCEL", "forget it | CANCEL",
+        "cancel | CANCEL", "Cancel the plan please | CANCEL", "Actually, cancel the flood mission | CANCEL", "never mind | CANCEL", "Call off the mission. | CANCEL", "forget it | CANCEL",
         "abort | ABORT", "Stop the mission! | ABORT", "Abort the mission immediately | ABORT", "bring everyone back | ABORT",
         "don't cancel | HOLD", "make a new plan | PLAN", "plan it again | PLAN", "hello | OTHER", "Thanks! | OTHER", "'' | OTHER"
     })

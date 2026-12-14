@@ -4,9 +4,13 @@ import com.fleetops.app.AppContext;
 import com.fleetops.app.FleetLayout;
 import com.fleetops.app.SimulationRig;
 import com.fleetops.debrief.Debrief;
+import com.fleetops.domain.geo.GeoArea;
+import com.fleetops.domain.geo.GeoPoint;
 import com.fleetops.domain.incident.Incident;
 import com.fleetops.domain.incident.IncidentState;
+import com.fleetops.domain.incident.IncidentType;
 import com.fleetops.eval.Request.Kind;
+import com.fleetops.intel.Assessment;
 import com.fleetops.intel.IntelligenceService;
 import com.fleetops.intel.TaskReports;
 import com.fleetops.mission.Mission;
@@ -25,6 +29,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.function.Supplier;
 
 /**
  * One conversation about rescues. It keeps one fleet, one current incident and one plan alive between
@@ -53,6 +58,10 @@ public final class RescueSession {
     private ResponseDecision firstDecision;
     private MissionReport report;
     private Debrief debrief;
+    /** Makes the incident for a new mission that was offered after a finished one, or null. */
+    private Supplier<Incident> offer;
+    /** The incident of that offered mission, so that further corrections add up; null without an offer. */
+    private Incident offered;
 
     /** @param app supplies the AI, the planner and the incident store; the caller closes it */
     public RescueSession(AppContext app) {
@@ -63,18 +72,31 @@ public final class RescueSession {
     /** Answers one message. Requests that cannot be followed get an explanation, not an exception. */
     public String answer(String message) {
         Request request = reader.read(Objects.requireNonNull(message, "message"), situation());
+        return respond(request, message);
+    }
+
+    private String respond(Request request, String message) {
         List<String> parts = new ArrayList<>();
+        if (request.kind() == Kind.CORRECTION) {
+            parts.addAll(request.problems());
+            parts.add(correct(request, message));
+            if (!request.topics().isEmpty()) {
+                parts.add(AnswerWriter.answerTo(request.topics(), message, facts()));
+            }
+            return String.join("\n\n", parts);
+        }
         if (!request.topics().isEmpty() && request.kind() != Kind.QUESTION) {
             parts.add(AnswerWriter.answerTo(request.topics(), message, facts()));
         }
         parts.addAll(request.problems());
         parts.add(switch (request.kind()) {
             case REPORT -> newReport(request);
+            case CORRECTION -> throw new IllegalStateException("handled above");
             case INSTRUCTION -> instruction(request);
             case PLAN -> planAgain();
             case CANCEL -> cancel(false);
             case ABORT -> cancel(true);
-            case HOLD -> plan == null ? noPlan() : "Nothing has been launched. " + AnswerWriter.HOW_TO_GO_ON;
+            case HOLD -> offer != null ? declineOffer() : plan == null ? noPlan() : "Nothing has been launched. " + AnswerWriter.HOW_TO_GO_ON;
             case UNSURE_APPROVAL -> plan == null ? noPlan()
                     : "It sounds like you agree with the plan, but I only launch when it is clear. " + AnswerWriter.HOW_TO_GO_ON;
             case QUESTION -> AnswerWriter.answerTo(request.topics(), message, facts()) + reminder();
@@ -98,6 +120,9 @@ public final class RescueSession {
         String answer = switch (result.status()) {
             case VERIFIED -> {
                 Incident next = result.incident().orElseThrow();
+                if (report != null && plan == null && incident.state() == IncidentState.COMPLETED && isSameEvent(next, incident)) {
+                    yield offerNewMission(next, () -> next);
+                }
                 yield putAsidePlan(next) + AnswerWriter.verified(next) + "\n\n" + planFor(next, request);
             }
             case DUPLICATE -> duplicate(result, request);
@@ -113,8 +138,18 @@ public final class RescueSession {
             return "This report was already handled, and its mission is finished. Nothing new was planned." + otherPlan();
         }
         Incident first = known.get();
-        String intro = "This looks like the same event as \"" + AnswerWriter.title(first) + "\", which I already know about. "
-                + "I kept the details from the first report (" + AnswerWriter.people(first.estimatedPeople()) + " at risk).\n\n";
+        Incident resent = result.incident().orElseThrow();
+        Details details = new Details(
+                Correction.statesPeople(request.report()) ? resent.estimatedPeople() : first.estimatedPeople(), first.type(),
+                Correction.statesCoordinates(request.report()) ? resent.area().center() : first.area().center(), Optional.empty());
+        String intro = "This is about the same event as \"" + AnswerWriter.title(first) + "\", which I already know about. ";
+        if (details.differsFrom(first)) {
+            return intro + apply(first, details, request);
+        }
+        if (first == offered) {
+            return offerNewMission(first, offer);
+        }
+        intro += "It gives no new number of people or coordinates, so I kept the details I had.\n\n";
         if (first == incident && plan != null) {
             return intro + (request.change().isEmpty() && !request.launch() && request.stopAfterMinutes().isEmpty()
                     ? AnswerWriter.plan(plan, firstDecision, coverage()) : instruction(request));
@@ -128,9 +163,13 @@ public final class RescueSession {
             return Optional.empty();
         }
         return app.repository().findActive().stream()
-                .filter(i -> i.type() == duplicate.type())
-                .filter(i -> distanceKm(i, duplicate) <= IntelligenceService.Settings.defaults().duplicateDistanceKm())
+                .filter(i -> isSameEvent(i, duplicate))
                 .min(Comparator.comparingDouble(i -> distanceKm(i, duplicate)));
+    }
+
+    /** The same rule that decides whether a report is a duplicate. */
+    private static boolean isSameEvent(Incident a, Incident b) {
+        return a.type() == b.type() && distanceKm(a, b) <= IntelligenceService.Settings.defaults().duplicateDistanceKm();
     }
 
     private static double distanceKm(Incident a, Incident b) {
@@ -148,10 +187,139 @@ public final class RescueSession {
         return "I cancelled the plan for \"" + title + "\", which was never launched, and switched to the new report.\n\n";
     }
 
+    // ---- corrections ---------------------------------------------------------------------------
+
+    /** The facts of an incident that can be corrected. {@code place} is the new place in words, if one was given. */
+    record Details(int people, IncidentType type, GeoPoint center, Optional<String> place) {
+
+        boolean differsFrom(Incident old) {
+            return people != old.estimatedPeople() || type != old.type() || movedFrom(old);
+        }
+
+        boolean movedFrom(Incident old) {
+            return center.distanceKmTo(old.area().center()) > 0.01;
+        }
+    }
+
+    /** Corrects the current incident and plans it again, or offers a new mission if this one is over. Never launches. */
+    private String correct(Request request, String message) {
+        Incident known = offered != null ? offered : incident;
+        Correction c = request.correction();
+        List<String> notes = new ArrayList<>();
+        int people = c.people().map(n -> c.morePeople() ? known.estimatedPeople() + n : n).orElse(known.estimatedPeople());
+        if (people < 1) {
+            notes.add("If nobody is in danger any more, there is nobody to rescue. Say \"cancel\" to drop the plan. I kept the number of people as it was.");
+            people = known.estimatedPeople();
+        } else if (people > Assessment.MAX_PEOPLE) {
+            notes.add("I can plan for at most " + Assessment.MAX_PEOPLE + " people, so I kept the number of people as it was.");
+            people = known.estimatedPeople();
+        }
+        GeoPoint center = c.point().orElse(known.area().center());
+        Optional<String> place = c.place().filter(p -> c.point().isPresent() || !AnswerWriter.mentions(known, p));
+        if (place.isPresent() && c.point().isEmpty()) {
+            Optional<GeoPoint> found = reader.locate(place.get(), center);
+            if (found.isPresent()) {
+                center = found.get();
+            } else {
+                notes.add("I couldn't find out where \"" + place.get() + "\" is, so I kept the location as it was. "
+                        + "Please give the coordinates, for example \"the location is 51.1784, -115.5708\".");
+            }
+        }
+        Details details = new Details(people, c.type().orElse(known.type()), center, place);
+        boolean elsewhere = center.distanceKmTo(known.area().center()) > IntelligenceService.Settings.defaults().duplicateDistanceKm();
+        if (!request.report().isEmpty() && details.type() != known.type() && elsewhere) {
+            return respond(MessageReader.report(message), message); // another kind of incident at another place is not a correction
+        }
+        if (!details.differsFrom(known)) {
+            Request rest = MessageReader.followUp(message);
+            if (notes.isEmpty() && request.problems().isEmpty() && rest.kind() != Kind.UNCLEAR) {
+                return respond(rest, message);
+            }
+            if (notes.isEmpty() && request.problems().isEmpty()) {
+                notes.add("That matches the details I already have, so nothing changed.");
+            }
+            return String.join("\n\n", notes) + reminder();
+        }
+        notes.add(apply(known, details, request));
+        return String.join("\n\n", notes);
+    }
+
+    private String apply(Incident old, Details details, Request request) {
+        Incident corrected = corrected(old, details);
+        if (plan == null && report != null && (old == incident || old == offered)) {
+            Incident finished = incident;
+            return offerNewMission(corrected, () -> {
+                if (old != finished && old.isActive()) {
+                    old.id().ifPresent(app.repository()::deleteById);
+                }
+                return replace(finished, corrected);
+            });
+        }
+        List<String> changes = AnswerWriter.differences(old, corrected);
+        boolean hadChanges = plan != null && plan.incident() == old && plan.decision().operatorChanges().isPresent();
+        StringBuilder text = new StringBuilder(old == incident ? "" : putAsidePlan(old));
+        replace(old, corrected);
+        text.append("I updated the incident: ").append(String.join(", ", changes)).append(". That calls for a new plan, which goes through the same safety checks.");
+        if (hadChanges) {
+            text.append(" The changes you made to the earlier plan are not part of the new one, so please repeat them if you still want them.");
+        }
+        text.append("\n\n").append(planFor(corrected, request.withoutLaunch()));
+        if (request.launch()) {
+            text.append("\n\nI did not launch, because the details of the incident changed. Please look at the new plan first.");
+        }
+        return text.toString();
+    }
+
+    private static Incident corrected(Incident old, Details details) {
+        return Incident.builder(details.type(), AnswerWriter.correctedTitle(old, details), new GeoArea(details.center(), old.area().radiusKm()))
+                .summary(AnswerWriter.correctedSummary(old, details))
+                .severity(old.severity())
+                .estimatedPeople(details.people())
+                .reportedAt(old.reportedAt())
+                .build();
+    }
+
+    /** Stores the corrected incident. An unfinished old one is removed; a finished one stays as a record of its mission. */
+    private Incident replace(Incident old, Incident corrected) {
+        if (plan != null && plan.incident() == old) {
+            rig.control().cancelPlan(plan);
+            plan = null;
+        }
+        if (old.isActive()) {
+            old.id().ifPresent(app.repository()::deleteById);
+        }
+        corrected.verify();
+        return app.repository().save(corrected);
+    }
+
+    /** The mission is over and cannot be changed, so a new one with the corrected details is offered. */
+    private String offerNewMission(Incident next, Supplier<Incident> stored) {
+        offer = stored;
+        offered = next;
+        List<String> changes = AnswerWriter.differences(incident, next);
+        return "The mission for \"" + AnswerWriter.title(incident) + "\" already finished, so I can't change it any more. " + AnswerWriter.outcome(report)
+                + "\n\nI can plan a new mission" + (changes.isEmpty() ? "" : " with the corrected details: " + String.join(", ", changes))
+                + ". It would be a separate simulation that starts from the beginning. Say \"make a new plan\" if you want it. "
+                + "I'll show you the plan first, and launch nothing until you approve.";
+    }
+
+    private String acceptOffer(Request request) {
+        Incident next = offer.get();
+        return AnswerWriter.newMission(next) + "\n\n" + planFor(next, request.withoutLaunch());
+    }
+
+    private String declineOffer() {
+        offer = null;
+        offered = null;
+        return "All right, I won't plan a new mission.";
+    }
+
     // ---- planning ------------------------------------------------------------------------------
 
     /** Plans a verified incident, applies what the user asked for in the same message, and launches if told to. */
     private String planFor(Incident next, Request request) {
+        offer = null;
+        offered = null;
         if (next != incident) {
             report = null;
             debrief = null;
@@ -186,6 +354,9 @@ public final class RescueSession {
     }
 
     private String planAgain() {
+        if (offer != null) {
+            return acceptOffer(Request.of(Kind.PLAN));
+        }
         if (plan != null) {
             return AnswerWriter.plan(plan, firstDecision, coverage());
         }
@@ -199,12 +370,15 @@ public final class RescueSession {
 
     private String instruction(Request request) {
         if (plan == null) {
+            if (offer != null) {
+                return acceptOffer(request);
+            }
             if (incident == null || incident.state() != IncidentState.VERIFIED) {
                 return noPlan();
             }
             // The earlier plan was dropped or stopped. A new plan is always shown before it can be launched.
             return "There was no plan waiting, so I made a new one.\n\n"
-                    + planFor(incident, new Request(Kind.INSTRUCTION, "", request.change(), false, OptionalDouble.empty(), request.topics(), List.of(), false));
+                    + planFor(incident, request.withoutLaunch());
         }
         List<String> parts = new ArrayList<>();
         boolean exact = true;
@@ -284,6 +458,9 @@ public final class RescueSession {
     // ---- cancelling ----------------------------------------------------------------------------
 
     private String cancel(boolean abort) {
+        if (offer != null) {
+            return declineOffer();
+        }
         if (plan == null) {
             return report == null ? noPlan()
                     : "The mission is already over, so there is nothing left to " + (abort ? "stop" : "cancel") + ". "
@@ -320,12 +497,13 @@ public final class RescueSession {
         if (incident == null) {
             return "";
         }
+        String facts = "a " + incident.type().keyword() + " with " + AnswerWriter.people(incident.estimatedPeople()) + " in danger was reported; ";
         if (plan != null) {
             ResponseDecision d = plan.decision();
-            return "a plan is waiting for approval, with " + d.drones() + " drones, " + d.helicopters() + " helicopters, "
+            return facts + "a plan is waiting for approval, with " + d.drones() + " drones, " + d.helicopters() + " helicopters, "
                     + d.robodogs() + " robodogs and the " + d.strategy().name() + " pattern.";
         }
-        return report != null ? "the mission is over." : "the incident has no plan.";
+        return facts + (offer != null ? "the mission is over and a new one was offered." : report != null ? "the mission is over." : "the incident has no plan.");
     }
 
     private int coverage() {

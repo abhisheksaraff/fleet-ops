@@ -17,6 +17,7 @@ import com.fleetops.strategy.SearchStrategy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -33,6 +34,8 @@ final class AnswerWriter {
     static final String COULD_NOT_CHECK = "I couldn't check this report, because the AI service that checks reports didn't give a usable answer. "
             + "That says nothing about the report itself: it was not rejected. Nothing was planned from it. Please send the full report again.";
 
+    private static final Pattern PLACE_IN_SUMMARY = Pattern.compile("\\[([^\\]]+)\\]");
+    private static final Pattern CORRECTED = Pattern.compile(" ?Corrected later: .*$");
     private static final Pattern PLANNER_NOTE = Pattern.compile("\\[((?:AI asked|Raised) [^\\]]*)\\]");
     private static final Pattern ABOUT_DEBRIEF = Pattern.compile("debrief|lesson|learn|\\bwell\\b|wrong|problem|improve|summar|report|how did");
     private static final Pattern KILOMETRES = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(?:km|kilomet)");
@@ -46,6 +49,68 @@ final class AnswerWriter {
 
     static String verified(Incident incident) {
         return "The report checks out: \"" + title(incident) + "\" (" + incident.type().keyword() + ", "
+                + incident.severity().name().toLowerCase(Locale.ROOT) + " severity, " + people(incident.estimatedPeople()) + " at risk).";
+    }
+
+    /** What differs between two versions of an incident, for example "people from 12 to 30". */
+    static List<String> differences(Incident before, Incident after) {
+        List<String> changes = new ArrayList<>();
+        difference(changes, "people in danger", before.estimatedPeople(), after.estimatedPeople());
+        if (before.type() != after.type()) {
+            changes.add("type from " + before.type().keyword() + " to " + after.type().keyword());
+        }
+        GeoPoint from = before.area().center();
+        GeoPoint to = after.area().center();
+        if (from.distanceKmTo(to) > 0.01) {
+            changes.add("location from " + point(from) + " to " + point(to));
+        }
+        return changes;
+    }
+
+    private static String point(GeoPoint p) {
+        return String.format(Locale.ROOT, "(%.4f, %.4f)", p.lat(), p.lon());
+    }
+
+    /** Keeps the title true: a new place or type needs a new title, a new number of people is put into the old one. */
+    static String correctedTitle(Incident old, RescueSession.Details now) {
+        if (!now.movedFrom(old) && now.type() == old.type()) {
+            return withPeople(old.title(), old.estimatedPeople(), now.people());
+        }
+        String type = now.type().name().charAt(0) + now.type().keyword().substring(1);
+        Optional<String> place = now.place().or(() -> now.movedFrom(old) ? Optional.empty() : place(old));
+        return type + place.map(p -> " near " + p).orElse(" at " + point(now.center()));
+    }
+
+    /** The place in words, which the verification puts in brackets at the end of the summary. */
+    private static Optional<String> place(Incident incident) {
+        Matcher m = PLACE_IN_SUMMARY.matcher(currentSummary(incident));
+        return m.find() ? Optional.of(m.group(1)) : Optional.empty();
+    }
+
+    /** Only the corrected part of a summary, if there is one, because the text before it may be outdated. */
+    private static String currentSummary(Incident incident) {
+        int corrected = incident.summary().lastIndexOf("Corrected later:");
+        return corrected < 0 ? incident.summary() : incident.summary().substring(corrected);
+    }
+
+    /** The old summary, followed by the corrected facts so that nobody reads an outdated number as current. */
+    static String correctedSummary(Incident old, RescueSession.Details now) {
+        String earlier = withPeople(CORRECTED.matcher(old.summary()).replaceAll(""), old.estimatedPeople(), now.people());
+        return (earlier + " Corrected later: " + now.type().keyword() + ", " + people(now.people()) + " in danger, at "
+                + now.place().or(() -> now.movedFrom(old) ? Optional.empty() : place(old)).map(p -> "[" + p + "] ").orElse("") + point(now.center()) + ".").strip();
+    }
+
+    private static String withPeople(String text, int before, int after) {
+        return text.replaceAll("\\b" + before + "(?= (?:\\p{L}+ )?(?:people|persons?|residents|hikers|villagers|survivors)\\b)", String.valueOf(after));
+    }
+
+    /** True if the incident is already known to be at this place. */
+    static boolean mentions(Incident incident, String place) {
+        return (incident.title() + " " + currentSummary(incident)).toLowerCase(Locale.ROOT).contains(place.toLowerCase(Locale.ROOT));
+    }
+
+    static String newMission(Incident incident) {
+        return "Here is a plan for a new mission: \"" + title(incident) + "\" (" + incident.type().keyword() + ", "
                 + incident.severity().name().toLowerCase(Locale.ROOT) + " severity, " + people(incident.estimatedPeople()) + " at risk).";
     }
 

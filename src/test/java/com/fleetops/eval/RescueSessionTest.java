@@ -173,10 +173,10 @@ class RescueSessionTest {
     }
 
     @Test
-    void anotherReportOfTheSameEventKeepsThePlan() {
+    void anotherReportWithoutNewNumbersKeepsThePlan() {
         say(FLOOD);
         say("use 5 drones");
-        assertHas(say("Flooding close to Canmore (51.0900, -115.3500), 15 people on rooftops."), "same event", "12 people at risk", "5 drones");
+        assertHas(say("Flooding close to Canmore (51.0884, -115.3479), 12 people on rooftops."), "same event", "no new number", "5 drones");
         assertEquals(IncidentState.PLANNED, state(0));
     }
 

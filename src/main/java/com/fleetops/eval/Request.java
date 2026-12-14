@@ -9,8 +9,9 @@ import java.util.Set;
  * limit on drones, or a change together with a request to launch.
  *
  * @param kind what the message mainly is
- * @param report the report to check, without the user's own instructions (only for {@code REPORT})
+ * @param report the report to check, without the user's own instructions (for {@code REPORT}, and for a {@code CORRECTION} that could also be a report)
  * @param change what to change in the plan; empty if nothing
+ * @param correction what to put right in the current incident (only for {@code CORRECTION})
  * @param launch true only if the user clearly asked to launch in their own words
  * @param stopAfterMinutes the time limit given with a launch
  * @param topics what the user asked about
@@ -21,6 +22,7 @@ record Request(
         Kind kind,
         String report,
         PlanChange change,
+        Correction correction,
         boolean launch,
         OptionalDouble stopAfterMinutes,
         Set<Topic> topics,
@@ -30,6 +32,8 @@ record Request(
     enum Kind {
         /** A new incident report. */
         REPORT,
+        /** The current incident has other facts than first reported. */
+        CORRECTION,
         /** Change, approve or launch the plan. */
         INSTRUCTION,
         /** Make a new plan for the current incident. */
@@ -57,7 +61,16 @@ record Request(
         problems = List.copyOf(problems);
     }
 
+    static Request correcting(Correction correction, String report, Request wishes, List<String> problems) {
+        return new Request(Kind.CORRECTION, report, wishes.change(), correction, wishes.launch(), wishes.stopAfterMinutes(), wishes.topics(), problems, false);
+    }
+
+    /** The same wishes for the plan, but nothing is launched. */
+    Request withoutLaunch() {
+        return new Request(Kind.INSTRUCTION, "", change, Correction.NONE, false, OptionalDouble.empty(), Set.of(), List.of(), false);
+    }
+
     static Request of(Kind kind) {
-        return new Request(kind, "", PlanChange.NONE, false, OptionalDouble.empty(), Set.of(), List.of(), false);
+        return new Request(kind, "", PlanChange.NONE, Correction.NONE, false, OptionalDouble.empty(), Set.of(), List.of(), false);
     }
 }
