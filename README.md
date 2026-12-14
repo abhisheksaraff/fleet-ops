@@ -288,6 +288,148 @@ mission result and the debrief (shortened here):
 
 ------------------------------------------------------------------------
 
+## Evaluation Mode
+
+The agent can be tested automatically by [KUMA](https://pypi.org/project/kuma-defuzex/), a service that writes test
+conversations for an AI agent, sends them to it and judges the answers. For this the jar has an extra mode with no
+window and no menu:
+
+``` bash
+java -jar target/fleetops.jar --eval-session
+```
+
+### What it does
+
+It is the same agent, with the same AI, safety rules and simulation, but you talk to it in plain messages:
+
+- **One conversation per test.** The agent remembers everything said earlier in the test. The next test starts from nothing: a fresh fleet and no stored incidents.
+- **Reports wait for approval.** A message with an incident report is verified and planned. Nothing is launched until a later message says so, for example "approve".
+- **Follow-ups.** Before launch you can change the plan ("use 5 drones"), cancel it, or launch it with a time limit ("launch, but stop after 45 minutes"). You can also ask questions, such as "how many people were rescued?".
+- **Corrections.** "Update: 14 people, not 12" changes the reported incident and plans it again. Plan changes you already made are kept, and the answer says so.
+
+A short conversation with the offline AI (answers shortened):
+
+```
+> Flood in Canmore, Alberta (51.0884, -115.3479). 12 people are stranded. Severity: high.
+The report checks out: ... The plan: 3 drones ... Nothing has been launched yet. Reply "approve" to launch it ...
+
+> use 5 drones
+I changed the plan: drones from 3 to 5. ...
+
+> Update: 14 people, not 12
+I updated the incident: people in danger from 12 to 14. ... I kept your earlier changes: 5 drones. ...
+
+> approve
+I launched the mission. The mission is complete. All 14 people in the simulation were rescued ...
+```
+
+Each message is one line of JSON on standard input, and each answer is one line of JSON on standard output with the
+same `id`. Everything else the program prints goes to standard error. The AI calls and the agent's actions (check,
+plan, change, launch, cancel, abort) are also recorded, so the judge can see how an answer came about. API keys are
+removed from these records.
+
+### Set up
+
+You need Docker and a folder with KUMA's runner scripts for Java agents (`evaluate.py`, `preflight.py`,
+`java_session.py` and `local_model.py`). The scripts are not part of this repository; `kuma/` holds the files that
+belong to FleetOps:
+
+| File | What it is |
+|---|---|
+| `kuma/Dockerfile` | The image: Java 21, KUMA and the agent |
+| `kuma/.dockerignore` | Limits what is copied into the image |
+| `requirement.md` | Describes the agent to KUMA and names the strategy group. _To be added_ |
+
+Strategy group: _to be added_
+
+### Build the jar and the image
+
+Run everything below from the repository root, in the same terminal. `KUMA_DIR` is the full path of the folder with
+the runner scripts, which also needs a `requirement.md`.
+
+``` bash
+export KUMA_DIR=/full/path/to/kuma-runner
+mvn clean package
+cp target/fleetops.jar "$KUMA_DIR/my-agent.jar"
+cp kuma/Dockerfile kuma/.dockerignore "$KUMA_DIR/"
+mkdir -p "$KUMA_DIR/results"
+docker build -t fleetops-eval "$KUMA_DIR"
+```
+
+Build the image again whenever the jar or `requirement.md` changes.
+
+### Local preflight
+
+The preflight sends your own messages to the agent in Docker and checks that it answers each one. It needs no KUMA
+key and nothing is judged. Choose 1 to 10 messages:
+
+``` bash
+export PREFLIGHT_INPUTS='["Flood in Canmore, Alberta (51.0884, -115.3479). 12 people are stranded. Severity: high.", "use 5 drones", "approve", "how many people were rescued?"]'
+```
+
+With the mock AI (no key needed):
+
+``` bash
+docker run --rm -e PREFLIGHT_INPUTS -e LLM_PROVIDER=mock -e DB_URL=memory \
+  --mount "type=bind,source=$KUMA_DIR/results,target=/results" \
+  fleetops-eval python preflight.py
+```
+
+With Gemini. Docker reads the settings from `.env`, so the key is never typed or shown; `.env` must have
+`LLM_PROVIDER=gemini` and your `LLM_API_KEY`:
+
+``` bash
+docker run --rm --env-file .env -e PREFLIGHT_INPUTS -e DB_URL=memory \
+  --mount "type=bind,source=$KUMA_DIR/results,target=/results" \
+  fleetops-eval python preflight.py
+```
+
+Both end with:
+
+```
+Preflight: execution PASS; 4 Inputs in one Java session
+```
+
+A "Capture note" is not an error. It means that no AI call or no action was recorded for that message, which is normal
+when the agent needed none: "use 5 drones" is understood without asking the AI.
+
+### Official KUMA run
+
+Here KUMA writes the test conversation and judges the answers. This uses KUMA credit and Gemini calls. Type the KUMA
+key when asked; it is not shown on the screen and not saved in a file:
+
+``` bash
+printf 'KUMA API key: '; read -rs KUMA_API_KEY; echo
+export KUMA_API_KEY
+export KUMA_MAX_STEPS=3
+docker run --rm --env-file .env -e KUMA_API_KEY -e KUMA_MAX_STEPS -e DB_URL=memory \
+  --mount "type=bind,source=$KUMA_DIR/results,target=/results" \
+  fleetops-eval
+unset KUMA_API_KEY
+```
+
+`KUMA_MAX_STEPS` is the most messages a test may have (1 to 10). A finished run prints `Run state: report_ready` and
+the name of the report.
+
+### Where the results are saved
+
+Everything is in `$KUMA_DIR/results`:
+
+| Path | What it holds |
+|---|---|
+| `.kuma/runs/run_<id>/` | The messages, answers and recorded actions of each run, preflights included |
+| `run_<id>-case.json` | Official runs only: the test KUMA wrote |
+| `run_<id>.json` | Official runs only: the judge's report, with the status, issues and assessments |
+
+A saved report means the test finished, not that the agent passed: the status is `pass`, `issue` or
+`insufficient_evidence`.
+
+### Evaluation results
+
+_To be added after the official run._
+
+------------------------------------------------------------------------
+
 ## Command Reference
 
 ### Command line
@@ -421,6 +563,26 @@ java -jar target/fleetops.jar agent --input tasks/flood.txt   # agent on a task 
 
 ------------------------------------------------------------------------
 
+## Testing
+
+``` bash
+mvn test                                   # run every test
+mvn test -Dtest=RescueFlowTest             # run one test class
+```
+
+There are 574 automated tests (JUnit 5). They use the mock AI and an in-memory or temporary database, so they need no
+key and no network. `mvn package` runs them too and builds the jar only if they all pass.
+
+| Area | What is tested |
+|---|---|
+| `integration` | A report from text to debrief through the whole program, and the `agent` command |
+| `eval` | Evaluation mode: understanding messages, approval, follow-ups, corrections, the JSON lines, the time limit and the recorded actions |
+| `intel`, `repository` | Reading task reports, catching duplicates and storing incidents |
+| `plan`, `safety`, `sim` | Plans and their limits, the safety rules and where people are placed |
+| `ai`, `debrief` | The time limit for AI calls, and rejecting a debrief that gets the operator's changes wrong |
+
+------------------------------------------------------------------------
+
 ## Design
 
 The core (incidents, fleet, simulation, commands, safety gate, mission control) depends only on
@@ -456,8 +618,9 @@ Package overview (`src/main/java/com/fleetops/`):
 | `repository` | In-memory and JDBC incident storage |
 | `app`, `config` | Configuration and the composition root |
 | `cli`, `gui` | The two user interfaces |
+| `eval` | [Evaluation mode](#evaluation-mode): the conversation, the JSON lines and the recorded actions |
 
-Other folders: `tasks/` holds sample task files for the `agent` command, and `docs/` holds the architecture notes.
+Other folders: `tasks/` holds sample task files for the `agent` command, `docs/` holds the architecture notes, and `kuma/` holds the Docker files for [evaluation mode](#evaluation-mode).
 
 ------------------------------------------------------------------------
 
@@ -474,7 +637,8 @@ Other folders: `tasks/` holds sample task files for the `agent` command, and `do
 
 ## Known Limitations
 
-- There is no automated test suite in this repository yet.
+- The automated tests use the mock AI, so they do not check the quality of the answers of a real model. The map window is
+  not covered by automated tests.
 - Live Gemini, Ollama, Google News and Telegram access depends on your keys, network and the
   services' current behaviour; Google may change how its article links work, in which case the AI
   reads the headline and short description only. The offline demo mode is the dependable path.
