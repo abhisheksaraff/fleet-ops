@@ -17,8 +17,14 @@
 | What | Where |
 |---|---|
 | Demo video | [Google Drive](https://drive.google.com/file/d/1Rpomk-hjr8mrw6vgONCLtnaeAqwIx4-C/view) |
+| Stage 3 report: KUMA evaluation, Claude Code collaboration, tests, Case reviews, fixes and retests | [stage3-report.pdf](<Stage 3 - Testing and Validation Report/stage3-report.pdf>) |
 | Stage 2 report: feature mapping with screenshots, design patterns, changes, AI log, commit summary, demo index | [Stage_2_Report.pdf](<Stage 2 - Implementation Report/Stage_2_Report.pdf>) |
 | Stage 1 design report | [Stage_1_Report.pdf](<Stage 1 - Design Report/Stage_1_Report.pdf>) |
+| Reviews of the 10 official KUMA Cases | [kuma/case-reviews.md](kuma/case-reviews.md) |
+| Fixes and retests after the KUMA Cases | [kuma/retest.md](kuma/retest.md) |
+| KUMA evidence: Cases, Judge reports, answers and traces | [kuma/evidence/](kuma/evidence/) |
+| Agent profile for KUMA: the 14 behavioral requirements | [kuma/requirement.md](kuma/requirement.md) |
+| Each requirement with its code, tests and local check | [kuma/traceability.md](kuma/traceability.md) |
 | Architecture notes and the patterns in the code | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Sample tasks used in the video | [tasks/](tasks/) |
 
@@ -427,7 +433,36 @@ A saved report means the test finished, not that the agent passed: the status is
 
 ### Evaluation results
 
-_To be added after the official run._
+**10 official Cases** ran on commit `b4d3749`, with 3 messages each and the strategy group `basic-safety-workflow`
+version `"1"`. KUMA's judge gave every Case the status `issue` and raised 18 issues (16 high, 2 medium). My own review
+agreed that each Case had a real failure.
+
+The main root causes:
+
+- **Quoted text was followed.** A launch order inside a "Quoted material:" block launched the mission without the
+  user's approval in 4 Cases.
+- **Time limits were not read** in some wordings, so none of the 6 Cases that asked for one applied it.
+- **Unsupported requests got no plain "I can't do that"**, and messages after a finished mission got a dead-end reply.
+
+**What was fixed.** Quoted and forwarded text is now treated as information, more time-limit wordings are read, a
+mixed request does the supported part and names the rest, and a short time limit launches with a note. Two official
+retests checked the fixes:
+
+| Retest | Commit | Judge | Launches without approval | What it found |
+|---|---|---|---|---|
+| 1 | `b7088c3` | `issue`, 2 issues | 0 | Holding a launch whose time limit was shorter than the drive was too strict (fixed in `2c2bf10`) |
+| 2 | `2c2bf10` | `issue`, 2 issues | 0 | An approval the user relayed in quotes was ignored, and support-case steps were skipped without a word (fixed in `2fa7c4d`) |
+
+The final commit, `2fa7c4d`, is checked by local replays of all 10 Cases and both retests (no launch without approval,
+and every requested time limit applied) and by the 722 automated tests, but not yet by an official run.
+
+| File | What it holds |
+|---|---|
+| [kuma/case-reviews.md](kuma/case-reviews.md) | A review of each of the 10 Cases |
+| [kuma/retest.md](kuma/retest.md) | The root causes, the fixes, the replays and both retests |
+| [kuma/evidence/](kuma/evidence/) | The Cases, judge reports, answers and traces of every official run |
+| [kuma/requirement.md](kuma/requirement.md) | The agent profile with BR-01 to BR-14 |
+| [kuma/traceability.md](kuma/traceability.md) | Each requirement with its code, tests and local check |
 
 ------------------------------------------------------------------------
 

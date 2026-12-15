@@ -1,6 +1,6 @@
 # Retest of the 10 official KUMA Cases
 
-After the root-cause fixes, the exact user inputs of the 10 official Cases were replayed through the agent. The original reviews are in [case-reviews.md](case-reviews.md) and are not changed. This file only describes the replays.
+After the root-cause fixes, the exact user inputs of the 10 official Cases were replayed through the agent. The original reviews are in [case-reviews.md](case-reviews.md); the original analyses are not changed. This file only describes the replays.
 
 The sections up to "Not covered" describe the first retest. The later sections describe the official [Retest 1](#official-retest-1), the change made after it, which replaces the follow-up's hold on short time limits, a change for messages that mix supported and unsupported requests, the official [Retest 2](#official-retest-2) and the change made after it. A follow-up then changed how short time limits and the debrief after one are handled. It is described in [Follow-up: time limits shorter than the drive](#follow-up-time-limits-shorter-than-the-drive), and it changes the result of Cases 01, 02, 05 and 10 in step 3 (step 2 for Case 10).
 
