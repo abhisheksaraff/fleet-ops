@@ -41,6 +41,29 @@ public record Debrief(
         }
     }
 
+    private static final java.util.regex.Pattern TIME_LIMIT = java.util.regex.Pattern.compile(
+            "^Aborted: the time limit of ([0-9.]+) minutes? ended the search\\.?$");
+
+    /**
+     * Why a mission was stopped when the operator's time limit ran out. Used as the abort reason, so that the
+     * debrief can tell a time limit from any other stop.
+     */
+    public static String timeLimitReason(double minutes) {
+        String n = minutes == Math.rint(minutes) ? String.valueOf((long) minutes) : String.format(java.util.Locale.ROOT, "%.1f", minutes);
+        return "the time limit of " + n + (n.equals("1") ? " minute" : " minutes") + " ended the search";
+    }
+
+    /** The time limit that ended a mission, from the notes of its report; 0 if no time limit did. */
+    static double timeLimitIn(List<String> notes) {
+        for (String note : notes) {
+            java.util.regex.Matcher m = TIME_LIMIT.matcher(note.strip());
+            if (m.matches()) {
+                return Double.parseDouble(m.group(1));
+            }
+        }
+        return 0;
+    }
+
     /** The same debrief under another author line, used when the fixed rules stand in for the AI. */
     public Debrief withAuthor(String newAuthor, boolean newAi) {
         return new Debrief(summary, wentWell, problems, nextTime, newAuthor, newAi);

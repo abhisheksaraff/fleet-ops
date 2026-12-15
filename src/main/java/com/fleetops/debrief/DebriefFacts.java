@@ -28,11 +28,12 @@ import java.util.regex.Pattern;
  * @param maxDrones the most drones that could have been sent, or 0 if not known
  * @param maxHelicopters how many helicopters the fleet has, or 0 if not known
  * @param maxRobodogs how many robodogs the rover carries, or 0 if not known
+ * @param timeLimit the operator's time limit in minutes that ended the search, or 0 if none did
  */
 record DebriefFacts(
         MissionStatus status, int people, int rescued, int foundNotRescued, int notFound, double minutes, List<String> notes,
         int drones, int robodogs, int helicopters, String operatorChange,
-        int minDrones, int maxDrones, int maxHelicopters, int maxRobodogs) {
+        int minDrones, int maxDrones, int maxHelicopters, int maxRobodogs, double timeLimit) {
 
     private static final String NOTHING = "nothing";
     private static final Pattern STATUS = Pattern.compile("^Outcome: (\\w+)", Pattern.MULTILINE);
@@ -49,6 +50,7 @@ record DebriefFacts(
     private static final Pattern MAX_HELICOPTERS = Pattern.compile("^Helicopters available: (\\d+)", Pattern.MULTILINE);
     private static final Pattern MAX_ROBODOGS = Pattern.compile("^Robodogs available: (\\d+)", Pattern.MULTILINE);
     private static final Pattern MINUTES = Pattern.compile("^Simulated minutes: ([0-9.]+)", Pattern.MULTILINE);
+    private static final Pattern TIME_LIMIT = Pattern.compile("^Time limit that ended the search: ([0-9.]+) minutes", Pattern.MULTILINE);
 
     DebriefFacts {
         Objects.requireNonNull(status, "status");
@@ -60,7 +62,13 @@ record DebriefFacts(
         return new DebriefFacts(report.status(), report.people(), report.rescued(), report.foundNotRescued(),
                 report.notFound(), report.seconds() / 60.0, report.notes(),
                 report.drones(), report.robodogs(), report.helicopters(), report.operatorChange(),
-                report.minDrones(), report.maxDrones(), report.maxHelicopters(), report.maxRobodogs());
+                report.minDrones(), report.maxDrones(), report.maxHelicopters(), report.maxRobodogs(),
+                report.status() == MissionStatus.ABORTED ? Debrief.timeLimitIn(report.notes()) : 0);
+    }
+
+    /** True if the operator's time limit ended the search. */
+    boolean stoppedByTimeLimit() {
+        return timeLimit > 0;
     }
 
     /** The numbers as lines of text, one fact per line. */
@@ -84,8 +92,11 @@ record DebriefFacts(
         }
         text.append("Changed by the operator before launch: ").append(operatorChange.isEmpty() ? NOTHING : operatorChange).append('\n');
         // A plan cannot be changed once it is launched; the only thing that can happen then is that the mission is stopped.
-        text.append("Changed during the mission: ").append(status == MissionStatus.ABORTED ? "nothing in the plan, but the mission was stopped early" : NOTHING)
-                .append('\n');
+        if (stoppedByTimeLimit()) {
+            text.append(String.format(Locale.ROOT, "Time limit that ended the search: %.1f minutes (set by the operator at launch)%n", timeLimit));
+        }
+        text.append("Changed during the mission: ").append(stoppedByTimeLimit() ? "nothing in the plan; the operator's time limit ended the search"
+                : status == MissionStatus.ABORTED ? "nothing in the plan, but the mission was stopped early" : NOTHING).append('\n');
         return text.toString();
     }
 
@@ -103,7 +114,8 @@ record DebriefFacts(
         return new DebriefFacts(status, whole(PEOPLE, header), whole(RESCUED, header), whole(FOUND, header),
                 whole(HIDDEN, header), Double.parseDouble(find(MINUTES, header, "0")), List.of(),
                 whole(DRONES, header), whole(ROBODOGS, header), whole(HELICOPTERS, header), find(CHANGE, header, NOTHING).strip().replaceFirst("^" + NOTHING + "$", ""),
-                whole(MIN_DRONES, header), whole(MAX_DRONES, header), whole(MAX_HELICOPTERS, header), whole(MAX_ROBODOGS, header));
+                whole(MIN_DRONES, header), whole(MAX_DRONES, header), whole(MAX_HELICOPTERS, header), whole(MAX_ROBODOGS, header),
+                status == MissionStatus.ABORTED ? Double.parseDouble(find(TIME_LIMIT, header, "0")) : 0);
     }
 
     private static int whole(Pattern pattern, String text) {

@@ -35,6 +35,10 @@ final class DebriefRules {
 
     private static String outcome(DebriefFacts f) {
         String time = minutes(f.minutes());
+        if (f.stoppedByTimeLimit()) {
+            return "The " + limit(f) + " ended the search: " + (f.rescued() == 0 ? "nobody" : f.rescued() + " of " + f.people() + " " + people(f.people()))
+                    + " " + (f.rescued() <= 1 ? "was" : "were") + " rescued, and the units were home after " + time + ".";
+        }
         if (f.people() == 0) {
             return "The mission ended after " + time + " with nobody reported in the area.";
         }
@@ -60,7 +64,10 @@ final class DebriefRules {
     }
 
     private static List<String> problems(DebriefFacts f) {
-        List<String> out = new ArrayList<>(f.notes());
+        List<String> out = new ArrayList<>(f.notes().stream().filter(note -> !f.stoppedByTimeLimit() || !note.startsWith("Aborted:")).toList());
+        if (f.stoppedByTimeLimit() && f.rescued() < f.people()) {
+            out.add(0, "The search ended at the " + limit(f) + ", before everyone was " + (f.notFound() > 0 ? "found." : "picked up."));
+        }
         if (out.isEmpty()) {
             if (f.foundNotRescued() > 0) {
                 out.add(f.foundNotRescued() + " " + people(f.foundNotRescued()) + " " + was(f.foundNotRescued()) + " found but not picked up.");
@@ -77,6 +84,12 @@ final class DebriefRules {
 
     static List<String> nextTime(DebriefFacts f) {
         List<String> out = new ArrayList<>();
+        if (f.stoppedByTimeLimit() && f.rescued() < f.people()) {
+            // The limit, not the fleet, ended the search, so the advice is about time.
+            out.add(timeAdvice(f));
+            out.add("Plan the incident again to reach the people who are left.");
+            return out;
+        }
         boolean moreDrones = f.maxDrones() == 0 || f.drones() < f.maxDrones();
         boolean moreHelicopters = f.maxHelicopters() == 0 || f.helicopters() < f.maxHelicopters();
         boolean fewerDrones = f.drones() > Math.max(1, f.minDrones()) && !OperatorChanges.of(f).movesBack("drone", -1);
@@ -103,6 +116,21 @@ final class DebriefRules {
             out.add("Use the same fleet again for a similar incident and compare the result.");
         }
         return out;
+    }
+
+    /** The advice after a time limit ended the search too early. */
+    static String timeAdvice(DebriefFacts f) {
+        return "Allow more time than " + minutes(f.timeLimit()) + ", or launch without a limit: the limit ended the search before everyone was rescued.";
+    }
+
+    /** "the 30-minute time limit". */
+    private static String limit(DebriefFacts f) {
+        return Math.max(1, Math.round(f.timeLimit())) + "-minute time limit";
+    }
+
+    /** True if an item of advice is about the time the search was given. */
+    static boolean aboutTime(String item) {
+        return Pattern.compile("(?i)\\b(limit|more time|longer|time to search|without a limit|no limit)\\b").matcher(item).find();
     }
 
     // ---- checking advice from an AI ----------------------------------------------------------------

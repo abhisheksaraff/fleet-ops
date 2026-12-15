@@ -208,6 +208,11 @@ final class AnswerWriter {
         basis.notes(incident).forEach(note -> text.append("- Note: ").append(note).append('\n'));
     }
 
+    /** The minutes the rover needs to bring the drones and robodogs to the area; the search starts after that. */
+    static double travelMinutes(MissionPlan plan) {
+        return plan.depot().distanceKmTo(plan.staging()) / Carrier.SPEED_KMH * 60;
+    }
+
     private static String units(MissionPlan plan) {
         ResponseDecision d = plan.decision();
         double km = plan.depot().distanceKmTo(plan.staging());

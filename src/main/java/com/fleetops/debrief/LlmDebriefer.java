@@ -71,10 +71,21 @@ public final class LlmDebriefer extends AbstractDebriefer {
         List<String> usable = next.stream()
                 .filter(item -> !item.isBlank() && DebriefRules.advicePossible(item, facts))
                 .toList();
+        if (facts.stoppedByTimeLimit() && facts.rescued() < facts.people()) {
+            // The time limit ended the search: advice for fewer units does not follow from that, and advice about time must be there.
+            List<String> timed = new ArrayList<>(usable.stream()
+                    .filter(item -> List.of("drone", "helicopter", "robodog").stream().noneMatch(unit -> DebriefRules.direction(item, unit, facts) < 0))
+                    .toList());
+            if (timed.stream().noneMatch(DebriefRules::aboutTime)) {
+                timed.add(0, DebriefRules.timeAdvice(facts));
+            }
+            usable = timed;
+        }
         if (usable.isEmpty()) {
             usable = DebriefRules.nextTime(facts);
         }
-        return new Debrief(blamesTheMissing(summary, facts) ? DebriefRules.summary(facts) : summary,
+        boolean namesTheLimit = !facts.stoppedByTimeLimit() || summary.toLowerCase(java.util.Locale.ROOT).contains("limit");
+        return new Debrief(blamesTheMissing(summary, facts) || !namesTheLimit ? DebriefRules.summary(facts) : summary,
                 withoutEmptyClaims(list(fields, "wentWell"), facts),
                 withoutEmptyClaims(list(fields, "problems"), facts), usable, llm.name(), true);
     }

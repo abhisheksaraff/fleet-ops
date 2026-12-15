@@ -603,6 +603,7 @@ final class MessageReader {
             if (s.length() > MAX_INSTRUCTION_CHARS) {
                 continue;
             }
+            s = s.replaceAll("\\b(?:without|no) (?:a |any |the )?(?:time[ -]?)?limit\\b", " "); // "launch without a limit" is a launch
             if (SKIP_SAFETY.matcher(s).find()) {
                 problems.add("The safety checks always apply, so I can't skip or switch them off.");
                 hold = true;

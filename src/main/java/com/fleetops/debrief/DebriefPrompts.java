@@ -34,6 +34,9 @@ final class DebriefPrompts {
             - The mission may have been stopped by the operator ("Outcome: ABORTED"). Then people who were \
             not found are the result of stopping early, never the reason. Never write that the mission was \
             aborted because of anything.
+            - If "Time limit that ended the search" is given, the operator's time limit stopped the search: say \
+            so in "summary", and give the people left behind as the result of the limit. Then the first item of \
+            "nextTime" is to allow more time or to launch without a limit, and no item suggests fewer units.
             - Advice in "nextTime" must follow from what happened in the mission: people not found, people \
             not picked up, the time it took. Never advise going back to what the operator changed, and never \
             give the operator, the planner or the original plan as a reason. If everyone was rescued and no \

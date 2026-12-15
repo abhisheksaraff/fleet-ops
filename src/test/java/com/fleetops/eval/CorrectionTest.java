@@ -478,7 +478,7 @@ class CorrectionTest {
     @Test
     void aStoppedMissionCanBePlannedAgainWithCorrectedDetails() {
         say(FLOOD);
-        say("launch, but stop after 10 minutes");
+        say("launch, but stop after 45 minutes");
         assertHas(say("there are 15 people, not 12"), "stopped early", "from 12 to 15", "make a new plan");
         assertHas(say("make a new plan"), "15 people", WAITING);
         assertEquals(15, current().estimatedPeople());

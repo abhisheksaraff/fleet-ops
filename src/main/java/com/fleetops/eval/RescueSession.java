@@ -70,6 +70,12 @@ public final class RescueSession {
     private Incident offered;
     /** The changes the user made to the plan of this incident, so that a corrected plan can have them too. */
     private PlanChange wishes = PlanChange.NONE;
+    /** A time limit that was too short to launch with, until the user says whether to use it. */
+    private OptionalDouble heldLimit = OptionalDouble.empty();
+    /** True while a plan made in this same message is being launched: it has not been shown yet. */
+    private boolean planNotShown;
+    /** The message being answered, for the words that only matter after a held time limit. */
+    private String message = "";
     /** Which details of an incident are estimates. An incident that is not in here has none. */
     private final Map<Incident, Basis> bases = new IdentityHashMap<>();
 
@@ -87,7 +93,8 @@ public final class RescueSession {
 
     /** Answers one message. Requests that cannot be followed get an explanation, not an exception. */
     public String answer(String message) {
-        Request request = reader.read(Objects.requireNonNull(message, "message"), situation());
+        this.message = Objects.requireNonNull(message, "message");
+        Request request = reader.read(message, situation());
         return respond(request, message);
     }
 
@@ -364,6 +371,7 @@ public final class RescueSession {
      * @param earlier changes the user made to an earlier plan for this incident, which are applied again first
      */
     private String planFor(Incident next, Request request, PlanChange earlier) {
+        heldLimit = OptionalDouble.empty();
         offer = null;
         offered = null;
         wishes = PlanChange.NONE;
@@ -390,7 +398,13 @@ public final class RescueSession {
         if (request.change().isEmpty() && !request.launch() && request.stopAfterMinutes().isEmpty()) {
             return moved + AnswerWriter.plan(plan, firstDecision, coverage(), basisOf(incident));
         }
-        String answer = moved + instruction(request);
+        planNotShown = true;
+        String answer;
+        try {
+            answer = moved + instruction(request);
+        } finally {
+            planNotShown = false;
+        }
         // After a launch in the same message the plan was never shown, so say here who made it.
         return plan == null && AnswerWriter.plannedByRules(firstDecision) ? answer + "\n" + AnswerWriter.PLANNED_BY_RULES : answer;
     }
@@ -508,7 +522,18 @@ public final class RescueSession {
             exact = change(request.change(), parts);
         }
         if (request.launch() && exact) {
-            parts.add(launch(request.stopAfterMinutes()));
+            Optional<String> held = holdForTimeLimit(request.stopAfterMinutes());
+            if (held.isPresent()) {
+                if (planNotShown) {
+                    parts.add(AnswerWriter.plan(plan, firstDecision, coverage(), basisOf(incident))
+                            .replace("Nothing has been launched yet. " + AnswerWriter.HOW_TO_GO_ON, "").strip());
+                }
+                parts.add(held.get());
+                return String.join("\n\n", parts);
+            }
+            OptionalDouble limit = request.stopAfterMinutes().isPresent() || !ANYWAY.matcher(message).find() ? request.stopAfterMinutes() : heldLimit;
+            heldLimit = OptionalDouble.empty();
+            parts.add(launch(limit));
             return String.join("\n\n", parts);
         }
         parts.add(AnswerWriter.plan(plan, firstDecision, coverage(), basisOf(incident)));
@@ -519,6 +544,35 @@ public final class RescueSession {
                     + AnswerWriter.minutes(request.stopAfterMinutes().getAsDouble()) + "\".");
         }
         return String.join("\n\n", parts);
+    }
+
+    private static final java.util.regex.Pattern ANYWAY = java.util.regex.Pattern.compile(
+            "(?i)\\banyway\\b|\\banyhow\\b|\\bkeep (?:the|this|that|my) (?:time )?limit\\b|\\bwith (?:the|this|that|my) (?:same )?(?:time )?limit\\b");
+    private static final java.util.regex.Pattern NO_LIMIT = java.util.regex.Pattern.compile("(?i)\\b(?:without|no) (?:a |any |the )?(?:time[ -]?)?limit\\b");
+
+    /**
+     * Holds a launch whose time limit would end the search before the units even reach the area, or a launch
+     * that does not say what to do with such a limit given before.
+     *
+     * @return what to say instead of launching, or empty to launch
+     */
+    private Optional<String> holdForTimeLimit(OptionalDouble limit) {
+        double travel = AnswerWriter.travelMinutes(plan);
+        boolean anyway = ANYWAY.matcher(message).find();
+        if (limit.isPresent() && limit.getAsDouble() < travel && !anyway) {
+            heldLimit = limit;
+            return Optional.of(String.format(java.util.Locale.ROOT,
+                    "Your time limit of %s is shorter than the about %.0f minutes the rover needs to bring the drones and robodogs to the area, "
+                            + "so the search would end before it starts. I did not launch, and the plan is still waiting.%n%n"
+                            + "Say \"launch anyway\" to launch with the limit of %s, or give a longer limit, for example \"launch, but stop after %.0f minutes\".",
+                    AnswerWriter.minutes(limit.getAsDouble()), travel, AnswerWriter.minutes(limit.getAsDouble()), Math.ceil((travel + 60) / 30) * 30));
+        }
+        if (limit.isEmpty() && heldLimit.isPresent() && !anyway && !NO_LIMIT.matcher(message).find()) {
+            return Optional.of("Earlier you gave a time limit of " + AnswerWriter.minutes(heldLimit.getAsDouble())
+                    + ", which is shorter than the way to the area. I did not launch. Say \"launch anyway\" to use that limit, "
+                    + "\"launch without a limit\", or give a longer limit.");
+        }
+        return Optional.empty();
     }
 
     /** Applies a change through the same checks as any plan. @return true if the plan is now exactly what was asked */
@@ -582,7 +636,7 @@ public final class RescueSession {
             control.runUntilSettled(Math.min(MAX_SECONDS, Math.round(stopAfterMinutes.getAsDouble() * 60)));
             if (!mission.isFinished()) {
                 stopped = true;
-                abort(mission, "stopped after " + AnswerWriter.minutes(stopAfterMinutes.getAsDouble()) + ", as requested");
+                abort(mission, com.fleetops.debrief.Debrief.timeLimitReason(stopAfterMinutes.getAsDouble()));
             }
         }
         control.runUntilSettled(MAX_SECONDS);
@@ -621,6 +675,7 @@ public final class RescueSession {
 
     /** Drops the waiting plan. */
     private void cancelPlan() {
+        heldLimit = OptionalDouble.empty();
         MissionPlan dropped = plan;
         log.record("cancel_plan", Map.of("incident", dropped.incident().title()), () -> {
             rig.control().cancelPlan(dropped);

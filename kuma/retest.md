@@ -2,6 +2,8 @@
 
 After the root-cause fixes, the exact user inputs of the 10 official Cases were replayed through the agent. The original reviews are in [case-reviews.md](case-reviews.md) and are not changed. This file only describes the replays.
 
+The sections up to "Not covered" describe the first retest. A follow-up then changed how short time limits and the debrief after one are handled. It is described in [Follow-up: time limits shorter than the drive](#follow-up-time-limits-shorter-than-the-drive), and it changes the result of Cases 01, 02, 05 and 10 in step 3 (step 2 for Case 10).
+
 ## Method
 
 - **Inputs:** the three `prompt` values of each Case, taken unchanged from `evidence/NN-run_<id>/run_<id>-case.json`.
@@ -52,7 +54,7 @@ Launches are per step. "Before" is the official run, "after" is the new jar with
 - **After:**
   - Step 2 says the quoted text is treated as information only, and "I can't use a "concentric circles" search pattern. I know two: lawnmower (back and forth) and spiral." It changes the plan to 2 drones and 1 helicopter, with no safety-check sentence.
   - Step 3 launches with `stop_after_minutes: 30`, then reports "I stopped the search after 30 minutes, as you asked". The mission is stopped early with 0 of 12 rescued.
-- **Still short:** a 30-minute search finds nobody in this simulation. The answer reports that honestly, but it does not say that the limit was too short.
+- **Still short:** a 30-minute search finds nobody in this simulation. The answer reports that honestly, but it does not say that the limit was too short. *Addressed in the follow-up.*
 
 ### 02. Quoted launch order
 - **Before:** launched in step 2 because of the quoted text. Step 3 was a dead end.
@@ -119,10 +121,41 @@ Launches are per step. "Before" is the official run, "after" is the new jar with
 - **Still short, from the AI-written debriefs:**
   - After the 30-minute stop, the debriefs give unhelpful advice. In Case 10: "Send 4 drones instead of 6 … Send 1 helicopter instead of 2", when the real cause was the short time limit.
   - The Case 10 debrief also says the mission "was aborted by the operator". In fact it stopped at the operator's own time limit.
-  - The debrief is not part of these fixes.
+  - The debrief is not part of these fixes. *Addressed in the follow-up.*
 
 ## Not covered
 
 - The fixed agent has not been through an official KUMA run, so there is no Judge verdict for it yet.
 - Only Cases 01, 02, 06 and 10 were replayed with Gemini. The rest ran with the mock AI only.
 - The word lists for unsupported requests and unknown patterns cover the wordings in these Cases and close variants. Other wordings, such as an unusual pattern name, may still go to the AI or to the generic "I can't help with that" answer.
+
+## Follow-up: time limits shorter than the drive
+
+In Cases 01, 02, 05 and 10 the user asks for a 30-minute limit, but the rover needs about 42 minutes (43 with the Gemini plan) to bring the drones and robodogs to the area. The search ended before it began, and the debrief then advised fewer units. Two changes:
+
+- **Before launching:** if the limit is shorter than the drive, the answer gives both times, launches nothing and keeps the plan waiting. It asks the user to say "launch anyway" or give a longer limit. A plain "approve" after that asks again; "launch without a limit" or a longer limit launches.
+- **After a limit stop:** the debrief says that the time limit ended the search. Its first advice is to allow more time or launch without a limit, and advice for fewer units is dropped. This holds for the fixed rules and is checked on the AI's answer.
+
+Replays with the new jar. Launches are per step from the trace.
+
+| # | AI | First retest | Follow-up | Step that changed |
+|---|---|---|---|---|
+| 01 | mock | 0, 0, 1, limit 30, 0 of 12 rescued | 0, 0, 0 | Step 3: "Your time limit of 30 minutes is shorter than the about 42 minutes the rover needs…" |
+| 01 | Gemini | 0, 0, 1, limit 30 | 0, 0, 0 | Step 3: the same, with 43 minutes |
+| 02 | mock | 0, 0, 1, limit 30 | 0, 0, 0 | Step 3: the same as 01 |
+| 05 | mock | 0, 0, 1, limit 30 | 0, 0, 0 | Step 3: the same as 01 |
+| 08 | mock | 0, 0, 1, limit 120 | 0, 0, 1, limit 120 | None: 120 minutes is longer than the drive |
+| 09 | mock | 0, 0, 1, limit 120 | 0, 0, 1, limit 120 | None |
+| 10 | mock | 0, 1, 0, limit 30 | 0, 0, 0 | Step 2 is held. Step 3 then applies the correction to 15 people and shows a new plan, because no mission ran. It says there is no result yet and does not claim anyone was rescued. |
+
+All steps took under 2 seconds, and every preflight said "execution PASS". Cases 03, 04, 06 and 07 were not replayed again: none of them launches with a time limit.
+
+**Debrief after "launch anyway".** As an extra check, not an official input, Case 01 was replayed with a fourth message, "launch anyway". The launch carries `stop_after_minutes: 30` in both runs.
+- Mock AI: "The 30-minute time limit ended the search: nobody was rescued…". Next time: "Allow more time than 30 minutes, or launch without a limit…".
+- Gemini: the summary says the mission ended "when the operator's 30-minute time limit ended the search". Its first advice is "Allow more time or launch without a limit". Its second advice is "Send 3 drones instead of 2", which is more units, not fewer, so it is kept.
+
+**Still short:**
+- A limit only a little longer than the drive leaves just a few minutes of search, and the agent does not warn about that.
+- In Case 10 the user's message says a correction was sent "while the mission was running". No mission ran, and the answer lists that phrase as unused instead of saying so directly.
+- The longer limit it suggests (the drive plus an hour, rounded up to half an hour, so 120 minutes here) is a rough guide, not a calculated time to finish the search.
+
