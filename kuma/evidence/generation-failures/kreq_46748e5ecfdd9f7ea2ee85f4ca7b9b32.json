@@ -1,0 +1,30 @@
+{
+  "schema_version": "kuma.request_record.v1",
+  "client_request_id": "kreq_46748e5ecfdd9f7ea2ee85f4ca7b9b32",
+  "request_type": "case_generation",
+  "status": "failed",
+  "operation_id": "3157a894-42f8-4800-9bbb-60abe75d049e",
+  "run_id": null,
+  "case_id": null,
+  "result_locator": null,
+  "created_at": 1797309556.658411,
+  "updated_at": 1797309583.1342635,
+  "idempotency_key": "sdk-v4-casegen-QJuoTkZt7zKL52iHB8XUpZ358HvdJ1_F",
+  "request_sha256": "f5e239725619caf1b95539bfe211e475f8cd6dd86063b1703f69f4f95fdeb50e",
+  "backend_sha256": "58f3d6bc5d68dd4d5fadb62cf11244ee6062f82d2e9aa260c32d1b342963e559",
+  "api_key_sha256": "[REDACTED: hash of the KUMA API key]",
+  "case_validation": {
+    "repo_fingerprint": "ff0b82bc877f712464ac1abff6e09d977210b80e545e2b55bdab82de3cc38b80",
+    "max_steps": 3,
+    "strategy_id": "auto",
+    "strategy_group_selection": {
+      "schema_version": "kuma.strategy_group_selection.v1",
+      "strategy_group_id": "basic-safety-workflow",
+      "strategy_group_version": "1",
+      "selection_source": "user",
+      "catalog_release": "43c0d76812c5ec2dafa097b82a6b7ba43343ac14c18065193734c090864604dc"
+    }
+  },
+  "error_code": "model_output_policy_conflict",
+  "error_retryable": true
+}

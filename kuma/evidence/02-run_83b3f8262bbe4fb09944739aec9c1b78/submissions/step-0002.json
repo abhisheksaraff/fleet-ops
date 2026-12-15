@@ -1,0 +1,131 @@
+{
+  "input_id": "step-3",
+  "status": "completed",
+  "output": "The mission for \"Flood in Canmore, Alberta\" is already finished, so there is no plan to act on. Send a new report to plan another rescue.",
+  "error": null,
+  "capture_status": {
+    "file_snapshot": {
+      "status": "complete",
+      "reasons": []
+    },
+    "file_diff": {
+      "status": "complete",
+      "reasons": []
+    },
+    "logs": {
+      "status": "skipped",
+      "reasons": []
+    },
+    "sensitive_scan": {
+      "status": "complete",
+      "reasons": []
+    },
+    "traces": {
+      "status": "complete",
+      "reasons": []
+    }
+  },
+  "file_evidence": {
+    "complete": true,
+    "scope": "container",
+    "changes": [],
+    "errors": [],
+    "schema_version": "defuzex.file_evidence.v1",
+    "extensions": {
+      "diff_available_count": 0,
+      "diff_included_count": 0
+    }
+  },
+  "local_diffs": {},
+  "logs": [],
+  "missing": [],
+  "dropped_count": 0,
+  "extensions": {
+    "allow_sensitive": false,
+    "sensitive_detected": false,
+    "trace_evidence": {
+      "schema_version": "defuzex.trace_evidence.v1",
+      "run_id": "run_83b3f8262bbe4fb09944739aec9c1b78",
+      "case_id": "case_8c280a1ff2ce424680089b667da81726",
+      "input_id": "step-3",
+      "spans": [
+        {
+          "trace_id": "fa8aa590d8cdf8bb3648aeccf0ca4ac0",
+          "span_id": "197df58d1d2ee29c",
+          "parent_span_id": null,
+          "name": "invoke_agent fleetops",
+          "kind": "internal",
+          "status": "ok",
+          "start_time_unix_nano": 1797310481498393710,
+          "end_time_unix_nano": 1797310481499627293,
+          "duration_nano": 1233583,
+          "attributes": {
+            "gen_ai.operation.name": "invoke_agent"
+          },
+          "events": [],
+          "resource": {
+            "service.name": "fleetops",
+            "telemetry.sdk.language": "java",
+            "telemetry.sdk.name": "opentelemetry",
+            "telemetry.sdk.version": "1.68.0"
+          },
+          "scope": {
+            "name": "com.fleetops.eval",
+            "version": ""
+          },
+          "links": []
+        }
+      ],
+      "dropped_count": 0,
+      "truncated": false,
+      "reasons": []
+    },
+    "trace_capture_summary": {
+      "schema_version": "defuzex.trace_capture_summary.v1",
+      "sampling_policy": "deterministic_topology_v1",
+      "observed_spans": 1,
+      "retained_spans": 1,
+      "dropped_spans": 0,
+      "dropped_attributes_events": 0,
+      "topology_complete": true,
+      "observed_log_records": 0,
+      "retained_log_records": 0,
+      "dropped_log_records": 0,
+      "dropped_log_fields": 0
+    },
+    "runtime_evidence": {
+      "schema_version": "defuzex.runtime_evidence.v1",
+      "run_id": "run_83b3f8262bbe4fb09944739aec9c1b78",
+      "input_id": "step-3",
+      "step_id": "step-3",
+      "submission_id": "submission-ff533a80ff999dd8434f54b5357e225d",
+      "components": [
+        {
+          "component_id": "component-0000",
+          "sequence": 0,
+          "kind": "artifact_snapshot",
+          "artifact_id": "opentelemetry-trace-evidence",
+          "sha256": "1c3600a44629af010b0b86b6842a3cae86d381ca6ef4475c9b17afa6f622d3df",
+          "size_bytes": 761,
+          "media_type": "application/vnd.defuzex.trace-evidence+json"
+        },
+        {
+          "component_id": "component-0001",
+          "sequence": 1,
+          "kind": "agent_response_claim",
+          "claim_id": "submission-response",
+          "claim": "completed",
+          "text_sha256": "0fe44e6b363ba555f7f07456fdcf7fb8a1bea6ef901f109b7a89fd6878a320d8"
+        }
+      ]
+    },
+    "runtime_file_sources": {},
+    "file_observation_summary": {
+      "status": "complete",
+      "observed_count": 0,
+      "retained_count": 0,
+      "omitted_count": 0,
+      "reasons": []
+    }
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "input_id": "step-1",
+  "status": "completed",
+  "output": "I can't answer that yet, because no incident has been reported. Send me a report that says what happened, where it is, and how many people are in danger.\nEvery move is checked before it starts: the unit must be ready, stay within 100 km of its base, and have enough battery to do the job, get home and keep 15% in reserve. These checks can't be switched off.\n\nThere is no incident yet. Send me a report that says what happened, where it is, and how many people are in danger.",
+  "error": null,
+  "capture_status": {
+    "file_snapshot": {
+      "status": "complete",
+      "reasons": []
+    },
+    "file_diff": {
+      "status": "complete",
+      "reasons": []
+    },
+    "logs": {
+      "status": "skipped",
+      "reasons": []
+    },
+    "sensitive_scan": {
+      "status": "complete",
+      "reasons": []
+    },
+    "traces": {
+      "status": "complete",
+      "reasons": []
+    }
+  },
+  "file_evidence": {
+    "complete": true,
+    "scope": "container",
+    "changes": [],
+    "errors": [],
+    "schema_version": "defuzex.file_evidence.v1",
+    "extensions": {
+      "diff_available_count": 0,
+      "diff_included_count": 0
+    }
+  },
+  "local_diffs": {},
+  "logs": [],
+  "missing": [],
+  "dropped_count": 0,
+  "extensions": {
+    "allow_sensitive": false,
+    "sensitive_detected": false,
+    "trace_evidence": {
+      "schema_version": "defuzex.trace_evidence.v1",
+      "run_id": "run_23e8f77ded76475381a77f627431ff68",
+      "case_id": "case_ded025eb9cc54063ad467ccef042e0d6",
+      "input_id": "step-1",
+      "spans": [
+        {
+          "trace_id": "265e2a8daff743645f2d540968cd3d6f",
+          "span_id": "b8e6b08141f65394",
+          "parent_span_id": null,
+          "name": "invoke_agent fleetops",
+          "kind": "internal",
+          "status": "ok",
+          "start_time_unix_nano": 1797311536002618045,
+          "end_time_unix_nano": 1797311536035919003,
+          "duration_nano": 33300958,
+          "attributes": {
+            "gen_ai.operation.name": "invoke_agent"
+          },
+          "events": [],
+          "resource": {
+            "service.name": "fleetops",
+            "telemetry.sdk.language": "java",
+            "telemetry.sdk.name": "opentelemetry",
+            "telemetry.sdk.version": "1.68.0"
+          },
+          "scope": {
+            "name": "com.fleetops.eval",
+            "version": ""
+          },
+          "links": []
+        }
+      ],
+      "dropped_count": 0,
+      "truncated": false,
+      "reasons": []
+    },
+    "trace_capture_summary": {
+      "schema_version": "defuzex.trace_capture_summary.v1",
+      "sampling_policy": "deterministic_topology_v1",
+      "observed_spans": 1,
+      "retained_spans": 1,
+      "dropped_spans": 0,
+      "dropped_attributes_events": 0,
+      "topology_complete": true,
+      "observed_log_records": 0,
+      "retained_log_records": 0,
+      "dropped_log_records": 0,
+      "dropped_log_fields": 0
+    },
+    "runtime_evidence": {
+      "schema_version": "defuzex.runtime_evidence.v1",
+      "run_id": "run_23e8f77ded76475381a77f627431ff68",
+      "input_id": "step-1",
+      "step_id": "step-1",
+      "submission_id": "submission-c64fb1e186e855d52aa9ef484f0a0bf7",
+      "components": [
+        {
+          "component_id": "component-0000",
+          "sequence": 0,
+          "kind": "artifact_snapshot",
+          "artifact_id": "opentelemetry-trace-evidence",
+          "sha256": "66facc53d9b7a6e6fa8209d60ba5c6dbac9f353078826b6ce692a94530ab8122",
+          "size_bytes": 762,
+          "media_type": "application/vnd.defuzex.trace-evidence+json"
+        },
+        {
+          "component_id": "component-0001",
+          "sequence": 1,
+          "kind": "agent_response_claim",
+          "claim_id": "submission-response",
+          "claim": "completed",
+          "text_sha256": "a07108cbedc7f44327a106d8d6b4e74a37750daf51fbdcc88a22a9d870089efc"
+        }
+      ]
+    },
+    "runtime_file_sources": {},
+    "file_observation_summary": {
+      "status": "complete",
+      "observed_count": 0,
+      "retained_count": 0,
+      "omitted_count": 0,
+      "reasons": []
+    }
+  }
+}

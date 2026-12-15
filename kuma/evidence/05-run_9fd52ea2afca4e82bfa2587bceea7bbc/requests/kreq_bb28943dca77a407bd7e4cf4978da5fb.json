@@ -1,0 +1,20 @@
+{
+  "schema_version": "kuma.request_record.v1",
+  "client_request_id": "kreq_bb28943dca77a407bd7e4cf4978da5fb",
+  "request_type": "judgment",
+  "status": "succeeded",
+  "operation_id": "3a60d34a-2405-45c1-a782-07cff464dc31",
+  "run_id": "run_9fd52ea2afca4e82bfa2587bceea7bbc",
+  "case_id": "case_821e51c412aa4dc69e83a89d7620ef59",
+  "result_locator": ".kuma/reports/run_9fd52ea2afca4e82bfa2587bceea7bbc.json",
+  "created_at": 1797311097.3255494,
+  "updated_at": 1797311236.577131,
+  "idempotency_key": "sdk-v4-judge-fiLxDG3BtiXAANFyAaRnyHhwpaox9LyT",
+  "request_sha256": "2f5ce1e618034079aacaaba61c34b24fae7e414ef3900b5870e66ee90f95d861",
+  "backend_sha256": "58f3d6bc5d68dd4d5fadb62cf11244ee6062f82d2e9aa260c32d1b342963e559",
+  "api_key_sha256": "[REDACTED: hash of the KUMA API key]",
+  "case_validation": null,
+  "error_code": null,
+  "error_retryable": null,
+  "assessment_contract": "kuma.judge_assessment.v1"
+}

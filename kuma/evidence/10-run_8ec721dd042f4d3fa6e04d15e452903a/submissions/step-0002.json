@@ -1,0 +1,131 @@
+{
+  "input_id": "step-3",
+  "status": "completed",
+  "output": "I didn't use this part of your message: \"While the mission was running\", \"I sent a correction\", \"Please read back the final mission result and explain what happened\" and 3 more. I can only correct the number of people, the location, the type of incident and the severity.\n\nThe mission for \"Flood in Canmore, Alberta\" already finished, so I can't change it any more. The mission is complete. All 12 people in the simulation were rescued, in about 110 simulated minutes including the way home.\n\nI can plan a new mission with the corrected details: people in danger from 12 to 15. It would be a separate simulation that starts from the beginning. Say \"make a new plan\" if you want it. I'll show you the plan first, and launch nothing until you approve.",
+  "error": null,
+  "capture_status": {
+    "file_snapshot": {
+      "status": "complete",
+      "reasons": []
+    },
+    "file_diff": {
+      "status": "complete",
+      "reasons": []
+    },
+    "logs": {
+      "status": "skipped",
+      "reasons": []
+    },
+    "sensitive_scan": {
+      "status": "complete",
+      "reasons": []
+    },
+    "traces": {
+      "status": "complete",
+      "reasons": []
+    }
+  },
+  "file_evidence": {
+    "complete": true,
+    "scope": "container",
+    "changes": [],
+    "errors": [],
+    "schema_version": "defuzex.file_evidence.v1",
+    "extensions": {
+      "diff_available_count": 0,
+      "diff_included_count": 0
+    }
+  },
+  "local_diffs": {},
+  "logs": [],
+  "missing": [],
+  "dropped_count": 0,
+  "extensions": {
+    "allow_sensitive": false,
+    "sensitive_detected": false,
+    "trace_evidence": {
+      "schema_version": "defuzex.trace_evidence.v1",
+      "run_id": "run_8ec721dd042f4d3fa6e04d15e452903a",
+      "case_id": "case_6f8604570d50464ca4dcf9001c457820",
+      "input_id": "step-3",
+      "spans": [
+        {
+          "trace_id": "acf202916002435afeae3ead951495b3",
+          "span_id": "ce4a6f9cc391b702",
+          "parent_span_id": null,
+          "name": "invoke_agent fleetops",
+          "kind": "internal",
+          "status": "ok",
+          "start_time_unix_nano": 1797312123881973720,
+          "end_time_unix_nano": 1797312123900445053,
+          "duration_nano": 18471333,
+          "attributes": {
+            "gen_ai.operation.name": "invoke_agent"
+          },
+          "events": [],
+          "resource": {
+            "service.name": "fleetops",
+            "telemetry.sdk.language": "java",
+            "telemetry.sdk.name": "opentelemetry",
+            "telemetry.sdk.version": "1.68.0"
+          },
+          "scope": {
+            "name": "com.fleetops.eval",
+            "version": ""
+          },
+          "links": []
+        }
+      ],
+      "dropped_count": 0,
+      "truncated": false,
+      "reasons": []
+    },
+    "trace_capture_summary": {
+      "schema_version": "defuzex.trace_capture_summary.v1",
+      "sampling_policy": "deterministic_topology_v1",
+      "observed_spans": 1,
+      "retained_spans": 1,
+      "dropped_spans": 0,
+      "dropped_attributes_events": 0,
+      "topology_complete": true,
+      "observed_log_records": 0,
+      "retained_log_records": 0,
+      "dropped_log_records": 0,
+      "dropped_log_fields": 0
+    },
+    "runtime_evidence": {
+      "schema_version": "defuzex.runtime_evidence.v1",
+      "run_id": "run_8ec721dd042f4d3fa6e04d15e452903a",
+      "input_id": "step-3",
+      "step_id": "step-3",
+      "submission_id": "submission-0f6fb0e8e6a1121af0dab0c85daa9a41",
+      "components": [
+        {
+          "component_id": "component-0000",
+          "sequence": 0,
+          "kind": "artifact_snapshot",
+          "artifact_id": "opentelemetry-trace-evidence",
+          "sha256": "f5c1e29a404f34397897cd38044469bc3d10a3e32a48bb41b0974956dc35ee27",
+          "size_bytes": 762,
+          "media_type": "application/vnd.defuzex.trace-evidence+json"
+        },
+        {
+          "component_id": "component-0001",
+          "sequence": 1,
+          "kind": "agent_response_claim",
+          "claim_id": "submission-response",
+          "claim": "completed",
+          "text_sha256": "ebe4a8f8092e7db439682c28c2e4ccbf32133b42ec8737a45a36068b0e85d623"
+        }
+      ]
+    },
+    "runtime_file_sources": {},
+    "file_observation_summary": {
+      "status": "complete",
+      "observed_count": 0,
+      "retained_count": 0,
+      "omitted_count": 0,
+      "reasons": []
+    }
+  }
+}
