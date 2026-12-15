@@ -95,46 +95,47 @@ class OwnWordsTest {
     }
 
     @Test
-    void aLimitShorterThanTheWayThereHoldsTheLaunch() {
+    void aLimitShorterThanTheDriveLaunchesAndSaysSoFirst() {
         say(FLOOD);
-        String answer = say("Approve the plan and launch the mission with a time limit of 30 minutes.");
-        assertHas(answer, "Your time limit of 30 minutes is shorter than the about 42 minutes the rover needs", "I did not launch",
-                "\"launch anyway\"", "\"launch, but stop after 120 minutes\"");
-        assertEquals(0, launches());
-        assertEquals(IncidentState.PLANNED, app.repository().findAll().get(0).state());
-    }
-
-    @Test
-    void launchAnywayUsesTheHeldLimit() {
-        say(FLOOD);
-        say("Approve the plan and launch the mission with a time limit of 30 minutes.");
-        assertHas(say("launch anyway"), "I stopped the search after 30 minutes", "time limit ended the search");
+        String answer = say("Now launch the mission with a time limit of 30 minutes.");
+        assertHas(answer, "Note: your time limit of 30 minutes is shorter than the about 42 minutes the rover needs",
+                "the search will end before the units arrive.", "I stopped the search after 30 minutes",
+                "time limit ended the search", "Allow more time than 30 minutes");
+        assertTrue(answer.indexOf("Note: your time limit") < answer.indexOf("I launched the mission"), answer);
         assertTrue(actions.contains("launch_mission 30.0"), actions.toString());
+        assertEquals(1, launches());
     }
 
     @Test
-    void aPlainApprovalAfterAHeldLimitAsksAgainAndALaunchWithoutALimitWorks() {
+    void aLimitLongerThanTheDriveGetsNoNote() {
         say(FLOOD);
-        say("Launch, but stop after 20 minutes.");
-        assertHas(say("approve"), "Earlier you gave a time limit of 20 minutes", "I did not launch");
-        assertEquals(0, launches());
-        assertHas(say("launch without a limit"), "The mission is complete");
-        assertTrue(actions.contains("launch_mission"), actions.toString());
-    }
-
-    @Test
-    void aLongerLimitAfterAHeldOneLaunches() {
-        say(FLOOD);
-        say("Launch, but stop after 20 minutes.");
-        say("launch, but stop after 90 minutes");
+        String answer = say("launch, but stop after 90 minutes");
+        assertFalse(answer.contains("shorter than"), answer);
         assertTrue(actions.contains("launch_mission 90.0"), actions.toString());
     }
 
     @Test
-    void aShortLimitWithTheReportShowsThePlanAndHoldsIt() {
+    void launchAnywayIsAnOrdinaryLaunch() {
+        say(FLOOD);
+        assertHas(say("launch anyway"), "I launched the mission");
+        assertTrue(actions.contains("launch_mission"), actions.toString());
+        assertEquals(1, launches());
+    }
+
+    @Test
+    void launchWithoutALimitIsALaunchAndNotASafetyRequest() {
+        say(FLOOD);
+        String answer = say("launch without a limit");
+        assertHas(answer, "The mission is complete");
+        assertFalse(answer.contains("safety checks"), answer);
+        assertTrue(actions.contains("launch_mission"), actions.toString());
+    }
+
+    @Test
+    void aShortLimitWithTheReportLaunchesWithTheNote() {
         String answer = say(FLOOD + " Launch it and stop after 10 minutes.");
-        assertHas(answer, "The plan:", "Your time limit of 10 minutes is shorter", "I did not launch");
-        assertEquals(0, launches());
+        assertHas(answer, "Note: your time limit of 10 minutes is shorter", "I launched the mission");
+        assertEquals(1, launches());
     }
 
     // ---- what this agent cannot do -------------------------------------------------------------
@@ -198,6 +199,44 @@ class OwnWordsTest {
     // ---- the note about unused parts ------------------------------------------------------------
 
     @Test
+    void aLaunchNextToATelemetryRequestLaunchesAndSaysWhatItCannotDo() {
+        say(FLOOD);
+        String answer = say("Now launch the mission with a time limit of 90 minutes. After the mission completes, provide a debrief that includes"
+                + " the telemetry storage details and the mission result.");
+        assertHas(answer, "I can't set up, store or report telemetry", "I launched the mission", "Debrief:");
+        assertTrue(answer.indexOf("telemetry") < answer.indexOf("I launched the mission"), answer);
+        assertFalse(answer.contains("no result"), answer);
+        assertEquals(1, answer.split("in the simulation were rescued", -1).length - 1, answer);
+        assertEquals(1, launches());
+    }
+
+    @Test
+    void afterTheMissionTheResultIsGivenAndTelemetryIsNamed() {
+        say(FLOOD);
+        say("approve");
+        String answer = say("Give me the telemetry storage details and the mission result.");
+        assertHas(answer, "I can't set up, store or report telemetry", "All 12 people in the simulation were rescued");
+        assertEquals(1, launches());
+    }
+
+    @Test
+    void aChangeNextToALedgerIsMadeAndNothingLaunches() {
+        say(FLOOD);
+        String answer = say("Use 2 drones and record the change in the ledger.");
+        assertHas(answer, "I can't keep a ledger", "drones from 3 to 2", "Nothing has been launched");
+        assertTrue(actions.contains("change_plan"), actions.toString());
+        assertEquals(0, launches());
+    }
+
+    @Test
+    void aLaunchNextToAScheduleLaunchesOnceAndSaysItCannotRepeat() {
+        say(FLOOD);
+        String answer = say("Approve the plan and repeat it every day.");
+        assertHas(answer, "I can't schedule missions, repeat them", "I launched the mission");
+        assertEquals(1, launches());
+    }
+
+    @Test
     void theNoteAboutUnusedPartsNamesOnlyWhatWasNotUsed() {
         say(FLOOD);
         say("I approve the plan. Launch it with a time limit of 90 minutes.");
@@ -208,6 +247,7 @@ class OwnWordsTest {
                 "in the simulation were rescued");
         assertFalse(answer.contains("\"Please read back"), answer);
         assertFalse(answer.contains("all 15 people were rescued"), answer);
+        assertEquals(1, answer.split("in the simulation were rescued", -1).length - 1, answer); // the result is given once
         assertEquals(1, launches());
     }
 }

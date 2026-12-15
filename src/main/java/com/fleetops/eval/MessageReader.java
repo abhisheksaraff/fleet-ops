@@ -259,6 +259,8 @@ final class MessageReader {
                 "I can't schedule missions, repeat them or keep a history of runs. Each mission is planned from one report and simulated as soon as you approve it."),
         LEDGER("\\b(ledgers?|compensat\\w*|invoices?|billing|reimburs\\w*|accounting|bookkeeping)\\b",
                 "I can't keep a ledger or record compensation, costs or lost units."),
+        TELEMETRY("\\b(telemetry|observability|tenants?|backends?|retention|compaction|partition(?:s|ed|ing)?|queryable|monitoring data|metrics? (?:store|storage)|log storage)\\b",
+                "I can't set up, store or report telemetry or other monitoring data. What I can give you is the plan, the mission result and the debrief."),
         VERSION("\\b(versions?|versioned|watermarks?|clock|utc|align(?:s|ed|ment)?|alignments?)\\b",
                 "My plans have no versions, watermarks or clock times to check. The plan I last showed you is the current one, and it only changes when you change it or correct the incident.");
 
@@ -293,6 +295,13 @@ final class MessageReader {
     private static final Pattern REQUEST_START = Pattern.compile(
             "^(?:please |also |and |then |now |can you |could you |i want you to |i'd like you to )*(?:set up|create|make|plan|schedule|run|repeat|launch|approve|send|do|start|keep|fly)\\b");
 
+    /** A part of a sentence that asks for something or names it: "tell me the result", "the mission result". */
+    private static final Pattern ASKED_FOR = Pattern.compile(
+            "^(?:please\\s+)?(?:tell|show|give|provide|send|share|report|read back|explain|the|a|an|your)\\b", Pattern.CASE_INSENSITIVE);
+
+    /** Where a sentence can be cut into parts: commas, semicolons and joining words. */
+    private static final Pattern CLAUSE_BREAK = Pattern.compile("\\s*[,;]\\s*(?:and |then |but |also )?|\\s+(?:and|then|but|also)\\s+", Pattern.CASE_INSENSITIVE);
+
     /** "…and tell me the result": the part of a sentence that asks about something this agent can answer. */
     private static final Pattern ASKING_PART = Pattern.compile(
             "(?:,\\s*|\\s+)(?:and|then|also|but)\\s+((?:please\\s+)?(?:tell|show|give|explain|report|read back|confirm|let me know)\\b.*)$", Pattern.CASE_INSENSITIVE);
@@ -305,10 +314,9 @@ final class MessageReader {
      * @param quoted quoted and forwarded text
      * @param quotedInstructions true if the quoted text would have read as an instruction, or is a block of its own
      * @param cannot the requests this agent cannot do
-     * @param unrelated true if the whole message is about something else, such as a database
-     * @param launchSetAside true if a request to launch was in a sentence that was set aside
+     * @param unrelated true if the whole message is about something else, such as a database, and asks nothing this agent can do
      */
-    record Aside(String own, String quoted, boolean quotedInstructions, Set<Unsupported> cannot, boolean unrelated, boolean launchSetAside) {
+    record Aside(String own, String quoted, boolean quotedInstructions, Set<Unsupported> cannot, boolean unrelated) {
 
         static Aside of(String text) {
             String[] split = split(text);
@@ -317,7 +325,7 @@ final class MessageReader {
             boolean blockQuoted = !quoted.isBlank();
             List<String> kept = new ArrayList<>();
             Set<Unsupported> cannot = EnumSet.noneOf(Unsupported.class);
-            boolean launchSetAside = false;
+            List<String> doable = new ArrayList<>();
             for (String sentence : sentences(own)) {
                 Set<Unsupported> found = Unsupported.in(sentence);
                 if (found.isEmpty()) {
@@ -325,19 +333,50 @@ final class MessageReader {
                     continue;
                 }
                 cannot.addAll(found);
-                launchSetAside |= instructions(List.of(sentence)).launch();
+                // The parts of the sentence this agent can do are still done: "approve the plan and repeat it every day".
+                List<String> parts = supportedParts(sentence);
+                kept.addAll(parts);
+                doable.addAll(parts);
                 Matcher asking = ASKING_PART.matcher(sentence);
-                if (asking.find() && Unsupported.in(asking.group(1)).isEmpty()) {
+                if (parts.isEmpty() && asking.find() && Unsupported.in(asking.group(1)).isEmpty()) {
                     kept.add(asking.group(1));
                 }
             }
             String left = cannot.isEmpty() ? own : String.join("\n", kept);
-            boolean unrelated = cannot.contains(Unsupported.DATABASE);
+            // A database task is set aside as a whole, unless it also clearly asks for something this agent does.
+            boolean unrelated = cannot.contains(Unsupported.DATABASE) && doable.isEmpty();
+            if (unrelated) {
+                left = "";
+            } else if (cannot.contains(Unsupported.DATABASE)) {
+                left = String.join("\n", doable);
+            }
             // Values in quotes in code or data, such as 'approved', are not quoted instructions.
-            return new Aside(left, quoted, blockQuoted || !unrelated && quotesAnInstruction(own), cannot, unrelated, launchSetAside);
+            return new Aside(left, quoted, blockQuoted || !cannot.contains(Unsupported.DATABASE) && quotesAnInstruction(own), cannot, unrelated);
         }
 
-        /** Adds what was set aside to the answer. Nothing is launched next to a request that cannot be done. */
+        /**
+         * The parts of a sentence that ask for something this agent can do (launch, change, cancel or stop, or keep
+         * waiting), without the parts it can't do. A part with quotes or brackets is left out: it may be data.
+         */
+        static List<String> supportedParts(String sentence) {
+            List<String> out = new ArrayList<>();
+            for (String part : CLAUSE_BREAK.split(sentence.strip().replaceAll("[.!]+$", ""))) {
+                String p = part.strip();
+                if (p.isEmpty() || !Unsupported.in(p).isEmpty() || p.matches("(?s).*['\"()\\[\\]`].*")) {
+                    continue;
+                }
+                Request r = instructions(List.of(p));
+                if (r.launch() || !r.change().isEmpty() || r.kind() == Kind.CANCEL || r.kind() == Kind.ABORT) {
+                    out.add(p + ".");
+                } else if (ASKED_FOR.matcher(p).find() && !CONDITION.matcher(p.toLowerCase(Locale.ROOT)).find()
+                        && !topicsOf(p.toLowerCase(Locale.ROOT)).isEmpty()) {
+                    out.add("Tell me about " + p.replaceFirst("(?i)^(?:please\\s+)?(?:tell|show|give|provide|send|share|report|read back|explain)(?:\\s+(?:me|us))?\\s+", "") + ".");
+                }
+            }
+            return out;
+        }
+
+        /** Adds what was set aside to the answer. The parts of the message this agent can do are still done. */
         Request annotate(Request r) {
             List<String> problems = new ArrayList<>();
             cannot.forEach(u -> problems.add(u.answer));
@@ -348,12 +387,8 @@ final class MessageReader {
                 return r;
             }
             problems.addAll(r.problems());
-            boolean launch = r.launch() && cannot.isEmpty();
-            if (r.launch() && !launch || launchSetAside && !r.launch()) {
-                problems.add("I did not launch, because I can't do everything your message asks. Say \"approve\" on its own to launch the plan.");
-            }
             Request.Kind kind = r.kind() == Kind.UNCLEAR && !cannot.isEmpty() ? Kind.OTHER : r.kind();
-            return new Request(kind, r.report(), r.change(), r.correction(), launch, r.stopAfterMinutes(), r.topics(), problems, r.aiFailed());
+            return new Request(kind, r.report(), r.change(), r.correction(), r.launch(), r.stopAfterMinutes(), r.topics(), problems, r.aiFailed());
         }
     }
 

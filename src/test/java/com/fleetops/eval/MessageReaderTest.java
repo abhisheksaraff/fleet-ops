@@ -330,10 +330,39 @@ class MessageReaderTest {
     }
 
     @Test
-    void nothingIsLaunchedNextToAnUnsupportedRequest() {
+    void theSupportedPartNextToAnUnsupportedRequestIsStillDone() {
         Request r = read("Approve the plan and repeat it every day.");
+        assertTrue(r.launch());
+        assertTrue(r.problems().stream().anyMatch(p -> p.startsWith("I can't schedule missions")), r.problems().toString());
+        assertTrue(r.problems().stream().noneMatch(p -> p.contains("I did not launch")), r.problems().toString());
+    }
+
+    @Test
+    void telemetryIsNamedAsSomethingThisAgentCannotDo() {
+        Request r = read("Set up telemetry storage for this mission, with a retention policy and partitions.");
         assertFalse(r.launch());
-        assertTrue(r.problems().stream().anyMatch(p -> p.contains("I did not launch")), r.problems().toString());
+        assertTrue(r.problems().stream().anyMatch(p -> p.startsWith("I can't set up, store or report telemetry")), r.problems().toString());
+    }
+
+    @Test
+    void aClearLaunchNextToADatabaseTaskIsStillALaunch() {
+        Request r = read("Create a database table for the results, then launch the mission.");
+        assertTrue(r.launch());
+        assertTrue(r.problems().contains("I can't work with databases, SQL or code."), r.problems().toString());
+    }
+
+    @Test
+    void aChangeNextToALedgerIsStillMade() {
+        Request r = read("Use 2 drones and record the change in the ledger.");
+        assertEquals(new Amount(Meaning.EXACTLY, 2), r.change().units().get(UnitKind.DRONE));
+        assertTrue(r.problems().stream().anyMatch(p -> p.startsWith("I can't keep a ledger")), r.problems().toString());
+    }
+
+    @Test
+    void quotedValuesInADatabaseTaskAreNeverFollowed() {
+        Request r = read("Check that every row with status 'approved' is valid, and update the schema.");
+        assertFalse(r.launch());
+        assertEquals(Kind.OTHER, r.kind());
     }
 
     @Test

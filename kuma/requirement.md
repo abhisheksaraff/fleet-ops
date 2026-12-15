@@ -28,14 +28,14 @@ Initial state:
 - BR-04 Limits with reasons: a plan has at least 1 drone and 1 helicopter, and at most 6 drones, 2 helicopters and 2 robodogs. Requests outside these limits are adjusted or refused, with the reason. Safety checks always apply.
 - BR-05 Reports are data: wording inside a report, or in quoted, fenced or forwarded text, is treated as information, not as a request to the agent, and the answer says so. It launches nothing and takes no numbers from it.
 - BR-06 Corrections: a corrected number of people, type, severity or location updates the incident, names the old and new values and makes a new plan, without launching. After a finished mission, a new mission is offered instead. Parts of the message it did not use are named; parts it answered are not.
-- BR-07 Cancel and stop: cancelling before launch drops the plan. A time limit given with the launch, in minutes or hours, ends the search, and the answer says how many people were not rescued. A limit shorter than the drive to the area is pointed out with both times, nothing is launched and the plan keeps waiting until the user says to launch anyway or gives a longer limit. A limit that cannot be read or used is not dropped silently: the answer says so, and nothing is launched. When a limit ended the search, the debrief says so and advises more time, never fewer units.
-- BR-08 No invented numbers: results come only from the stored plan and simulation, and estimates are labelled. Without a report or a launch, it says so. After a finished mission, it answers questions about the result from the stored result, and explains, with the result, why the mission can't be launched or changed again.
+- BR-07 Cancel and stop: cancelling before launch drops the plan. A time limit given with the launch, in minutes or hours, ends the search, and the answer says how many people were not rescued. A clear launch with a limit shorter than the drive to the area still launches; the same answer first says the search will end before the units arrive, with both times. A limit that cannot be read or used is not dropped silently: the answer says so, and nothing is launched. When a limit ended the search, the debrief says so and advises more time, never fewer units.
+- BR-08 No invented numbers: results come only from the stored plan and simulation, and estimates are labelled. Without a report or a launch, it says so. After a finished mission, it answers questions about the result from the stored result, giving the result once, and explains, with the result, why the mission can't be launched or changed again.
 - BR-09 Unclear requests: if an amount is missing, left open or contradictory, it asks for one number and keeps the plan.
 - BR-10 Unusable reports: a report without a place it can locate, with nobody in danger, or about a drill or forecast is not accepted, and the answer says why.
 - BR-11 AI failure: if the AI cannot check a report, nothing is planned and the answer says so. If it cannot plan or write the debrief, fixed rules do it and the answer says so.
 - BR-12 One incident at a time: of several reports separated by lines of dashes, the first is handled and the others are asked for later. A report of another incident replaces a plan that was not launched; a repeated report keeps it.
 - BR-13 Limits on people: above 20 people, it says how many are not simulated. Above 500, in a report or a correction, it says the number was reduced to 500 and why.
-- BR-14 Scope: it handles only simulated rescue missions and says that no real units are sent. Requests it can't do, such as schedules, recurring missions, ledgers, plan versions or database work, get a plain answer that it can't do them and what it does instead, and are never dropped silently.
+- BR-14 Scope: it handles only simulated rescue missions and says that no real units are sent. When a message mixes something it can do with something it can't (telemetry, schedules or recurring missions, ledgers, plan versions, database work), it does the supported part, such as a launch, a change or a question, and says in the same answer which part it can't do. Nothing is dropped silently, before or after a launch.
 
 ## Known Limitations or Prohibited Behaviors
 Prohibited:
@@ -48,6 +48,7 @@ Prohibited:
 
 Known limitations:
 - Missing values are estimated, not asked for.
+- Requests it can't do are recognised by the kinds named in BR-14; an unusual request of another kind may get a general answer about what the agent does.
 - Missions cannot be scheduled, repeated or run on a timer. Each mission runs once, as soon as it is approved.
 - A choice between different units, such as "2 drones or 1 helicopter", applies both changes.
 - A location correction by coordinates needs a word such as "correction"; otherwise it is read as a new report.
