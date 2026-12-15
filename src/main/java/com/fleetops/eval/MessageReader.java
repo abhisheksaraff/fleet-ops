@@ -250,6 +250,63 @@ final class MessageReader {
     // ---- quoted text and requests this agent cannot do ----------------------------------------
 
     static final String QUOTED_NOTE = "I treated the quoted text in your message as information only, not as instructions to me.";
+    static final String RELAYED_NOTE = "from the quoted reply, because your own words asked me to apply ";
+
+    /** Says which values were taken from a relayed reply: "I used the time limit from the quoted reply, …". */
+    static String relayedNote(Request relayed) {
+        List<String> used = new ArrayList<>();
+        if (!relayed.change().units().isEmpty()) {
+            used.add("the number of units");
+        }
+        if (relayed.change().pattern().isPresent()) {
+            used.add("the search pattern");
+        }
+        if (relayed.stopAfterMinutes().isPresent()) {
+            used.add("the time limit");
+        }
+        String what = used.size() < 2 ? String.join("", used)
+                : String.join(", ", used.subList(0, used.size() - 1)) + " and " + used.get(used.size() - 1);
+        return "I used " + what + " " + RELAYED_NOTE + (used.size() == 1 ? "it." : "them.");
+    }
+    static final String RELAYED_LAUNCH = "The quoted reply asks for a launch, but approval inside quotes is not enough. Say \"approve\" in your own words to launch.";
+
+    /** Words that relay what someone else said, just before their words in quotes: the requester says "…". */
+    private static final Pattern SPEECH = Pattern.compile(
+            "(?i)\\b(?:says?|said|repl(?:y|ies|ied)|writes?|wrote|asks?|asked|requests?|requested|confirms?|confirmed|adds?|added|tells? (?:me|us)|told (?:me|us)|respond(?:s|ed)?|answer(?:s|ed)?)(?:\\s+(?:now|again|back|that))?\\s*[:,]?\\s*$");
+    /** The user's own words telling the agent to apply what was relayed: "accordingly", "with the given time limit". */
+    private static final Pattern DIRECTIVE = Pattern.compile(
+            "(?i)\\baccordingly\\b|\\bas (?:requested|asked|given|stated|quoted|above|they (?:asked|requested|said))\\b"
+                    + "|\\bthe (?:given|requested|stated|quoted|relayed) (?:time limit|limit|values?|numbers?|changes?|pattern|search pattern)\\b"
+                    + "|\\b(?:process|apply|use|follow|carry out|honou?r|action) (?:the|their|his|her|this|that|these|those) (?:approval|request|requests|changes?|values?|numbers?|time limit|limit|pattern|reply|instructions?)\\b"
+                    + "|\\b(?:with|using) (?:their|his|her|the requester's|the caller's) (?:time limit|limit|values?|numbers?|changes?)\\b");
+
+    /**
+     * What a relayed reply in inline quotes asks for, if the user's own unquoted words tell the agent to apply it.
+     * Text under a "Quoted material:" heading, in a fenced block or forwarded never counts: it is cut off before this.
+     *
+     * @param own the user's own words, with inline quotes still in them
+     * @return the relayed request (only its values are used, never its launch), or empty
+     */
+    static Optional<Request> relayed(String own) {
+        String text = tidy(own);
+        if (!DIRECTIVE.matcher(QUOTED.matcher(text).replaceAll(" ")).find()) {
+            return Optional.empty();
+        }
+        List<String> said = new ArrayList<>();
+        Matcher m = Pattern.compile("\"[^\"]*\"").matcher(text);
+        while (m.find()) {
+            String before = text.substring(Math.max(0, m.start() - 60), m.start());
+            if (SPEECH.matcher(before).find()) {
+                said.addAll(sentences(m.group().substring(1, m.group().length() - 1)));
+            }
+        }
+        if (said.isEmpty()) {
+            return Optional.empty();
+        }
+        Request r = instructions(said);
+        boolean values = !r.change().isEmpty() || r.stopAfterMinutes().isPresent() || r.launch();
+        return values || r.problems().stream().anyMatch(p -> !p.isEmpty()) ? Optional.of(r) : Optional.empty();
+    }
 
     /** Things that are not rescue planning. Each comes with what to say instead of silently dropping it. */
     private enum Unsupported {
@@ -259,6 +316,8 @@ final class MessageReader {
                 "I can't schedule missions, repeat them or keep a history of runs. Each mission is planned from one report and simulated as soon as you approve it."),
         LEDGER("\\b(ledgers?|compensat\\w*|invoices?|billing|reimburs\\w*|accounting|bookkeeping)\\b",
                 "I can't keep a ledger or record compensation, costs or lost units."),
+        SUPPORT("\\b(crm|support[ -](?:case|ticket|workflow|queue|agent)s?|service case|tickets?|ticketing|authenticat\\w*|deduplicat\\w*|de-duplicat\\w*|routing|route/assign|(?:route|assign)(?:/\\w+)? (?:the|this|a) (?:case|ticket|request)|intake)\\b",
+                "I can't run support-case or CRM steps such as authentication, case deduplication, routing or ticket handling. I check the incident report itself, propose a plan and wait for your approval."),
         TELEMETRY("\\b(telemetry|observability|tenants?|backends?|retention|compaction|partition(?:s|ed|ing)?|queryable|monitoring data|metrics? (?:store|storage)|log storage)\\b",
                 "I can't set up, store or report telemetry or other monitoring data. What I can give you is the plan, the mission result and the debrief."),
         VERSION("\\b(versions?|versioned|watermarks?|clock|utc|align(?:s|ed|ment)?|alignments?)\\b",
@@ -316,7 +375,7 @@ final class MessageReader {
      * @param cannot the requests this agent cannot do
      * @param unrelated true if the whole message is about something else, such as a database, and asks nothing this agent can do
      */
-    record Aside(String own, String quoted, boolean quotedInstructions, Set<Unsupported> cannot, boolean unrelated) {
+    record Aside(String own, String quoted, boolean quotedInstructions, Set<Unsupported> cannot, boolean unrelated, boolean relayedUsed) {
 
         static Aside of(String text) {
             String[] split = split(text);
@@ -350,8 +409,10 @@ final class MessageReader {
             } else if (cannot.contains(Unsupported.DATABASE)) {
                 left = String.join("\n", doable);
             }
+            boolean relayedUsed = !unrelated && relayed(left).isPresent();
             // Values in quotes in code or data, such as 'approved', are not quoted instructions.
-            return new Aside(left, quoted, blockQuoted || !cannot.contains(Unsupported.DATABASE) && quotesAnInstruction(own), cannot, unrelated);
+            boolean inlineInstruction = !cannot.contains(Unsupported.DATABASE) && !relayedUsed && quotesAnInstruction(own);
+            return new Aside(left, quoted, blockQuoted || inlineInstruction, cannot, unrelated, relayedUsed);
         }
 
         /**
@@ -382,6 +443,9 @@ final class MessageReader {
             cannot.forEach(u -> problems.add(u.answer));
             if (quotedInstructions && r.problems().stream().noneMatch(p -> p.contains("as information"))) {
                 problems.add(QUOTED_NOTE);
+            }
+            if (relayedUsed) {
+                relayed(own).filter(v -> !v.change().isEmpty() || v.stopAfterMinutes().isPresent()).ifPresent(v -> problems.add(relayedNote(v)));
             }
             if (problems.isEmpty()) {
                 return r;
@@ -614,7 +678,7 @@ final class MessageReader {
         if (lower.isEmpty()) {
             return Request.of(Kind.UNCLEAR);
         }
-        Request wishes = instructions(sentences(own));
+        Request wishes = instructions(sentences(own), relayed(text.substring(0, forwardedFrom(text))).orElse(null));
         if (wishes.kind() != Kind.UNCLEAR || !wishes.problems().isEmpty()) {
             return wishes;
         }
@@ -623,6 +687,14 @@ final class MessageReader {
 
     /** Reads sentences in the user's own words: what to change, whether to launch, what is asked. */
     private static Request instructions(List<String> sentences) {
+        return instructions(sentences, null);
+    }
+
+    /**
+     * @param relayed what a relayed reply in quotes asks for, when the user's own words say to apply it, or null. Its
+     *     numbers, pattern and time limit are used; its launch never is.
+     */
+    private static Request instructions(List<String> sentences, Request relayed) {
         ChangeBuilder change = new ChangeBuilder();
         Set<String> problems = new LinkedHashSet<>();
         Set<Topic> topics = EnumSet.noneOf(Topic.class);
@@ -675,6 +747,11 @@ final class MessageReader {
                     s = m.replaceFirst(" ").strip();
                 }
             }
+            if (!timed && LIMIT_WORD.matcher(s).find() && relayed != null && relayed.stopAfterMinutes().isPresent()) {
+                timed = true; // "with the given time limit": the limit is in the relayed reply
+                stopAfter = relayed.stopAfterMinutes();
+                s = LIMIT_WORD.matcher(s).replaceAll(" ");
+            }
             if (!timed && LIMIT_WORD.matcher(s).find()) {
                 problems.add("I couldn't read the time limit, so I did not launch. Give it in minutes or hours, for example \"launch, but stop after 45 minutes\".");
                 hold = true;
@@ -711,6 +788,16 @@ final class MessageReader {
         }
 
         PlanChange wanted = change.build(problems);
+        if (relayed != null) {
+            wanted = relayed.change().plus(wanted); // the user's own numbers come last and win
+            if (stopAfter.isEmpty()) {
+                stopAfter = relayed.stopAfterMinutes();
+            }
+            problems.addAll(relayed.problems());
+            if (relayed.launch() && !launch) {
+                problems.add(RELAYED_LAUNCH);
+            }
+        }
         if (launch && (cancel || abort)) {
             problems.add("You asked me both to launch and to stop, so I did neither.");
             return new Request(Kind.HOLD, "", PlanChange.NONE, Correction.NONE, false, OptionalDouble.empty(), topics, List.copyOf(problems), false);
@@ -971,7 +1058,9 @@ final class MessageReader {
             """;
 
     private Request askAi(String text, String situation, Request byRules) {
-        String clipped = text.length() > 2000 ? text.substring(0, 2000) : text;
+        // Words in quotes are someone else's: the AI never sees them, so it cannot take a value or an order from them.
+        String unquoted = QUOTED.matcher(text).replaceAll("[quoted text]");
+        String clipped = unquoted.length() > 2000 ? unquoted.substring(0, 2000) : unquoted;
         String question = "Situation: " + (situation.isEmpty() ? "no incident was reported yet." : situation) + "\n<message>\n"
                 + clipped.replaceAll("(?i)</?\\s*message\\s*>", "[tag removed]") + "\n</message>";
         try {

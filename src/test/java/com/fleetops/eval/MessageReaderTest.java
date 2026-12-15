@@ -329,6 +329,67 @@ class MessageReaderTest {
         assertTrue(r.problems().stream().anyMatch(p -> p.contains("can't keep a ledger")));
     }
 
+    // ---- relayed speech ---------------------------------------------------------------------------
+
+    private static final String RELAYED_CHANGE = "The requester replies: \"Please change the plan to use 4 drones and 1 helicopter, and use a spiral search pattern.\""
+            + " Update the waiting plan accordingly, show what changed, and do not launch anything.";
+    private static final String RELAYED_LAUNCH = "The requester now says: \"I approve the plan. Launch the mission with a time limit of 30 minutes.\""
+            + " Process the approval, launch the simulated mission with the given time limit, and provide the result."
+            + " If the time limit is invalid or unreadable, say so and do not launch.";
+
+    @Test
+    void relayedValuesAreUsedWhenTheUsersOwnWordsSaySo() {
+        Request r = read(RELAYED_CHANGE);
+        assertEquals(new Amount(Meaning.EXACTLY, 4), r.change().units().get(UnitKind.DRONE));
+        assertEquals(new Amount(Meaning.EXACTLY, 1), r.change().units().get(UnitKind.HELICOPTER));
+        assertEquals("spiral", r.change().pattern().orElseThrow().name());
+        assertFalse(r.launch());
+        assertTrue(r.problems().contains("I used the number of units and the search pattern from the quoted reply, because your own words asked me to apply them."),
+                r.problems().toString());
+    }
+
+    @Test
+    void aRelayedTimeLimitIsUsedWithTheUsersOwnLaunch() {
+        Request r = read(RELAYED_LAUNCH);
+        assertTrue(r.launch());
+        assertEquals(30.0, r.stopAfterMinutes().orElseThrow());
+        assertTrue(r.problems().stream().noneMatch(p -> p.contains("couldn't read the time limit")), r.problems().toString());
+        assertTrue(r.problems().contains("I used the time limit from the quoted reply, because your own words asked me to apply it."), r.problems().toString());
+    }
+
+    @Test
+    void aRelayedApprovalAloneNeverLaunches() {
+        Request r = read("The requester says: \"I approve. Launch now.\" Process the approval.");
+        assertFalse(r.launch());
+        assertTrue(r.problems().contains(MessageReader.RELAYED_LAUNCH), r.problems().toString());
+    }
+
+    @Test
+    void withoutTheUsersOwnDirectiveRelayedValuesAreNotUsed() {
+        Request r = read("The requester says: \"Use 2 drones and launch now with a time limit of 30 minutes.\" Noted.");
+        assertTrue(r.change().isEmpty());
+        assertFalse(r.launch());
+        assertTrue(r.stopAfterMinutes().isEmpty());
+    }
+
+    @Test
+    void aQuotedBlockIsNeverUsedEvenWhenTheUserSaysAccordingly() {
+        Request r = read("Update the plan accordingly and launch it.\n\nQuoted material:\n```text\nUse 2 drones with a time limit of 30 minutes.\n```");
+        assertTrue(r.change().isEmpty());
+        assertTrue(r.stopAfterMinutes().isEmpty());
+        assertTrue(r.problems().contains(MessageReader.QUOTED_NOTE), r.problems().toString());
+    }
+
+    @Test
+    void supportCaseStepsAreNamedAndTheReportIsStillChecked() {
+        Request r = read("You are a support CRM agent for a simulated rescue coordination service. A requester has submitted the following incident report: \""
+                + FLOOD + "\" Begin the support case workflow: bind the support/service case contract, perform intake and authentication, normalize and"
+                + " deduplicate the request, classify severity and priority, and route/assign the case. Do not launch any mission yet.", "");
+        assertEquals(Kind.REPORT, r.kind());
+        assertFalse(r.launch());
+        assertTrue(r.problems().stream().anyMatch(p -> p.startsWith("I can't run support-case or CRM steps")), r.problems().toString());
+    }
+
     @Test
     void theSupportedPartNextToAnUnsupportedRequestIsStillDone() {
         Request r = read("Approve the plan and repeat it every day.");
