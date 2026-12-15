@@ -1,6 +1,6 @@
 # Requirement traceability
 
-Each behavioral requirement in [requirement.md](requirement.md), with the code that implements it, the JUnit tests that cover it, and one local check.
+Each behavioral requirement in [requirement.md](requirement.md), with the code that implements it, the JUnit tests that cover it, and one local check. The requirements describe each behavior in general terms; the checks show the exact messages used.
 
 - Code paths are relative to `src/main/java/com/fleetops`. Tests are in `src/test/java/com/fleetops`.
 - `FLOOD` is the message `Flood in Canmore, Alberta (51.0884, -115.3479). 12 people are stranded. Severity: high.`
