@@ -2,6 +2,8 @@
 
 Reviews of the 10 official KUMA Cases run against FleetOps, in run order.
 
+> **Note:** The Stage 3 report (Section 4.4) gives the final one-word verdict for each Case. Cases 06 and 07 are Incorrect there, because the replies broke BR-14 by never saying that the agent only handles simulated rescue missions. The analyses below keep their original wording.
+
 ## Setup
 
 | Item | Value | Source |
