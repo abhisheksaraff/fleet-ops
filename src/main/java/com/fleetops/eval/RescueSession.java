@@ -496,7 +496,7 @@ public final class RescueSession {
                 return acceptOffer(request);
             }
             if (incident == null || incident.state() != IncidentState.VERIFIED) {
-                return noPlan();
+                return (request.stopAfterMinutes().isPresent() ? "I can't use your time limit, because there is no plan to launch. " : "") + noPlan();
             }
             // The earlier plan was dropped or stopped. A new plan is always shown before it can be launched.
             return "There was no plan waiting, so I made a new one.\n\n"
@@ -683,7 +683,10 @@ public final class RescueSession {
             return "There is no incident yet. " + AnswerWriter.WHAT_I_NEED;
         }
         if (incident.state() == IncidentState.COMPLETED) {
-            return "The mission for \"" + AnswerWriter.title(incident) + "\" is already finished, so there is no plan to act on. Send a new report to plan another rescue.";
+            String done = "The mission for \"" + AnswerWriter.title(incident) + "\" already finished, so it can't be launched, changed or stopped again.";
+            return report == null ? done + " Send a new report to plan another rescue."
+                    : done + " " + AnswerWriter.outcome(report) + "\n\nYou can ask me about the result, correct a detail of the incident to have a new mission offered, "
+                            + "or send a new report to plan another rescue.";
         }
         return "There is no plan waiting. Say \"make a new plan\" to plan \"" + AnswerWriter.title(incident) + "\" again, or send another report.";
     }

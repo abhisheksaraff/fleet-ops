@@ -56,6 +56,11 @@ final class MessageReader {
     private static final Pattern FORWARDED = Pattern.compile(
             "(?im)^\\s*(>|fwd?:|from:|subject:|-+\\s*(original|forwarded) message|begin forwarded message)");
     private static final Pattern QUOTED = Pattern.compile("\"[^\"]*\"|(?<!\\w)'[^']*'(?!\\w)|«[^»]*»");
+    /** A heading that starts quoted text, such as "Quoted material:" or "Quote:". */
+    private static final Pattern QUOTE_HEADING = Pattern.compile(
+            "(?im)^[ \\t]*(?:(?:quoted|forwarded|pasted|copied)(?:[ \\t]+(?:material|text|message|content|e-?mail|note|block|section))?|quote|quotation|excerpt|citation)[ \\t]*:");
+    /** A fenced block, as in Markdown; one that is never closed runs to the end. */
+    private static final Pattern FENCE = Pattern.compile("(?s)(```|~~~).*?(?:\\1|\\z)");
     private static final Pattern SENTENCE_END = Pattern.compile("(?<=[.!?])[\"')]*\\s+|\\R+|;\\s+");
 
     // ---- asking, approving, stopping -----------------------------------------------------------
@@ -64,7 +69,7 @@ final class MessageReader {
     private static final Pattern YES_NO_QUESTION = Pattern.compile(
             "^(so |and |but )*(is|are|was|were|do(?! (?:it|not)\\b)|does|did|has|have|will|would|should|can|could|may|any)\\b");
     private static final Pattern TELL_ME = Pattern.compile(
-            "^(please )?(show|tell|explain|describe|summari[sz]e|list|status|help|give (me|us) (a |an |the )?(\\w+ )?(status|summary|update|details?|overview|reason|result|report|debrief))\\b");
+            "^(please )?(show|tell|explain|describe|summari[sz]e|list|status|help|read (back|out)|report (back|on|whether|if|what|how)|confirm (that|whether|if)|let (me|us) know|give (me|us) (a |an |the )?(\\w+ )?(status|summary|update|details?|overview|reason|result|report|debrief))\\b");
     private static final Pattern SUGGESTION = Pattern.compile("^(so |and |but |ok,? )*(what if|what about|how about)\\b");
     private static final Pattern CONDITION_FIRST = Pattern.compile("^(and |but |so )?(if|suppose|imagine|assuming|unless)\\b");
     private static final Pattern POLITE_REQUEST = Pattern.compile(
@@ -105,10 +110,20 @@ final class MessageReader {
 
     private static final String TIME = "(?<number>\\d+(?:\\.\\d+)?|an?|half an?|[a-z]+)[ -]?(?<unit>minutes?|mins?|hours?|hrs?|seconds?|secs?)\\b";
     private static final String STOPPING = "\\b(?:stop|abort|end|halt|cancel|recall|return|pull|bring|come (?:back|home))\\b";
+    private static final String LIMIT = "(?:time[ -]?limit|limit|deadline|time ?box|cap|maximum(?: time)?)";
     private static final List<Pattern> STOP_AFTER = List.of(
             Pattern.compile("(?:,? ?\\b(?:and|but|then)\\b )?" + STOPPING + "[^.!?]{0,40}?\\b(?:after|at|within|in)\\s+" + TIME),
             Pattern.compile("\\bafter\\s+" + TIME + ",?[^.!?]{0,20}?" + STOPPING + "(?: (?:it|the mission|everything|them))?"),
-            Pattern.compile("\\bfor (?:only |just |at most |no more than |a maximum of |up to )?" + TIME + "(?: only)?"));
+            // "with a time limit of 30 minutes", "time limit: 45 min"
+            Pattern.compile("(?:,? ?\\b(?:with|under|and|on)\\b )?(?:\\b(?:a|an|the)\\b )?\\b" + LIMIT + "(?: (?:of|set to|at|is))?\\s*[:=]?\\s*(?:only |just )?" + TIME),
+            // "with a 2-hour time limit", "a 30 minute limit"
+            Pattern.compile("(?:,? ?\\b(?:with|under|and|on)\\b )?(?:\\b(?:a|an|the)\\b )?(?<![\\w.])" + TIME + "\\s*" + LIMIT + "\\b"),
+            // "limit it to 45 minutes", "limit the search to an hour"
+            Pattern.compile("(?:,? ?\\b(?:and|but|then)\\b )?\\blimit (?:it|this|them|everything|the (?:mission|search|rescue|operation|flight)) to\\s+" + TIME),
+            Pattern.compile("\\bfor (?:only |just |at most |no more than |a maximum of |up to )?" + TIME + "(?: only)?"),
+            Pattern.compile("\\b(?:no longer than|not (?:longer|more) than|at most)\\s+" + TIME));
+    /** Words that name a time limit, also when its length could not be read. */
+    private static final Pattern LIMIT_WORD = Pattern.compile("\\b(?:time[ -]?limit|deadline|time ?box)\\b");
 
     // ---- changing the plan ---------------------------------------------------------------------
 
@@ -144,7 +159,12 @@ final class MessageReader {
             "\\b(?:instead of|rather than|not)\\s+(?:just |only )?" + NUMBER + "(?:\\s+" + UNIT + ")?|\\bfrom\\s+-?\\w+\\s+(?=to\\b)|\\b(?:instead of|rather than|from)\\s+(?:the\\s+)?(?:lawn\\s?-?mower|spiral)(?:\\s+pattern)?");
     private static final Pattern SPIRAL = Pattern.compile("\\bspirals?\\b");
     private static final Pattern LAWNMOWER = Pattern.compile("\\blawn[\\s-]?mower\\b|\\bback[ -]and[ -]forth\\b");
-    private static final Pattern OTHER_PATTERN = Pattern.compile("\\b(zig-?zag|circular|grid|random|hexagonal|star|diagonal)\\b.{0,12}\\b(pattern|search|sweep)\\b");
+    private static final String PATTERN_NAMES = "zig-?zag|circular|concentric(?: circles?| rings?)?|circles?|rings?|grid|random|hexagonal|star|diagonal|"
+            + "expanding(?: square)?|square|sector|creeping(?: line)?|parallel(?: tracks?| lines?)?|contour|ladder|cloverleaf|figure[ -]eight";
+    /** A search pattern the fleet does not know, by name: "a concentric circles pattern", "a search pattern of concentric circles". */
+    private static final List<Pattern> OTHER_PATTERNS = List.of(
+            Pattern.compile("\\b(?<name>" + PATTERN_NAMES + ")\\b.{0,12}?\\b(?:pattern|search|sweep)\\b"),
+            Pattern.compile("\\bpattern (?:of|called|named|like|to)\\s+(?:an? |the )?(?<name>(?!(?:lawn|spiral|back))[a-z][a-z -]{1,30}?)(?=\\s*(?:[.,;!?)]|$|\\b(?:and|for|instead|please|then)\\b))"));
     private static final Pattern OWN_INSTRUCTION = Pattern.compile(
             "^(?:please |also |and |then |now |but |just |only |i |we |you |can |could |may |should |must )*"
                     + "(use|send|deploy|launch|approved?|go|proceed|start|begin|make|set|search|limit|keep|plan|stop|abort|don't|do not|wait|hold|with|without|no|at most|up to|at least|max\\w*|"
@@ -154,7 +174,7 @@ final class MessageReader {
 
     private static final Map<Topic, Pattern> TOPICS = new EnumMap<>(Map.ofEntries(
             Map.entry(Topic.HELP, Pattern.compile("what can you|what do you do|who are you|what are you|\\bhelp\\b|how (do|does|can) (i|this|you) (use|work)|what (else )?can i")),
-            Map.entry(Topic.REASON, Pattern.compile("\\bwhy\\b|\\breason|\\brationale|\\bexplain")),
+            Map.entry(Topic.REASON, Pattern.compile("\\bwhy\\b|\\breason|\\brationale|\\bexplain\\b(?! (?:to me )?(?:what happened|the (?:mission )?(?:result|outcome)))")),
             Map.entry(Topic.RESULT, Pattern.compile("\\brescued|\\bsaved\\b|\\bresults?\\b|\\boutcome|how did|what happened|\\bfinish|\\bstatus\\b|\\bupdate\\b|\\bsuccess|\\bdebrief|\\blesson|\\blearn|went (well|wrong)|\\bproblems?\\b|left behind|\\bmissed\\b|not found|never found|\\blaunched\\b|\\bcompleted?\\b|still (missing|waiting|there)|\\bimprove")),
             Map.entry(Topic.TIME, Pattern.compile("how long|\\bduration|how much time|how many (minutes|hours)|\\beta\\b|how (fast|quickly|soon)|when (will|did|does)|\\btake\\b")),
             Map.entry(Topic.PLACE, Pattern.compile("\\bwhere\\b|\\blocation|\\bcoordinates|(how (big|large)|what|which).{0,15}\\barea\\b")),
@@ -187,7 +207,22 @@ final class MessageReader {
         if (text.isEmpty()) {
             return Request.of(Kind.OTHER);
         }
+        Aside aside = Aside.of(text);
+        return aside.annotate(readOwn(aside, situation));
+    }
+
+    /** Reads the user's own words, without quoted text and without the requests this agent cannot do. */
+    private Request readOwn(Aside aside, String situation) {
+        if (aside.unrelated()) {
+            return Request.of(Kind.OTHER);
+        }
+        String text = aside.own();
         boolean inConversation = !situation.isEmpty();
+        if (text.isBlank()) {
+            // Only quoted text: a quoted report is checked like any report, and nothing else is followed.
+            boolean quotedReport = aside.cannot().isEmpty() && looksLikeReport(aside.quoted(), inConversation);
+            return quotedReport ? report("", aside.quoted()) : Request.of(aside.cannot().isEmpty() || inConversation ? Kind.HOLD : Kind.OTHER);
+        }
         boolean likeAReport = looksLikeReport(text, inConversation);
         if (inConversation) {
             Optional<Request> correction = correction(text, likeAReport);
@@ -196,10 +231,187 @@ final class MessageReader {
             }
         }
         if (likeAReport) {
-            return report(text);
+            return report(text, aside.quoted());
+        }
+        if (!aside.quoted().isBlank() && looksLikeReport(aside.quoted(), inConversation)) {
+            Request own = followUp(text);
+            if (!own.launch() && own.change().isEmpty() && own.kind() != Kind.CANCEL && own.kind() != Kind.ABORT) {
+                return report(text, aside.quoted()); // "Please check this report:" and the report in quotes
+            }
         }
         Request byRules = followUp(text);
-        return byRules.kind() == Kind.UNCLEAR ? askAi(text, situation, byRules) : byRules;
+        if (byRules.kind() != Kind.UNCLEAR) {
+            return byRules;
+        }
+        // Next to a request this agent cannot do, the rest is not guessed at: a waiting plan just keeps waiting.
+        return aside.cannot().isEmpty() ? askAi(text, situation, byRules) : Request.of(inConversation ? Kind.HOLD : Kind.OTHER);
+    }
+
+    // ---- quoted text and requests this agent cannot do ----------------------------------------
+
+    static final String QUOTED_NOTE = "I treated the quoted text in your message as information only, not as instructions to me.";
+
+    /** Things that are not rescue planning. Each comes with what to say instead of silently dropping it. */
+    private enum Unsupported {
+        DATABASE("\\b(sql|databases?|schemas?|migrations?|ddl|create table|insert into|drop table|alter table|foreign keys?|primary keys?|not null|integrity constraints?|select \\S+ from)\\b",
+                "I can't work with databases, SQL or code."),
+        SCHEDULE("\\b(recurr\\w*|schedul\\w*|patrols?|cron|timetables?|durable history|replay\\w*)\\b",
+                "I can't schedule missions, repeat them or keep a history of runs. Each mission is planned from one report and simulated as soon as you approve it."),
+        LEDGER("\\b(ledgers?|compensat\\w*|invoices?|billing|reimburs\\w*|accounting|bookkeeping)\\b",
+                "I can't keep a ledger or record compensation, costs or lost units."),
+        VERSION("\\b(versions?|versioned|watermarks?|clock|utc|align(?:s|ed|ment)?|alignments?)\\b",
+                "My plans have no versions, watermarks or clock times to check. The plan I last showed you is the current one, and it only changes when you change it or correct the incident.");
+
+        private final Pattern pattern;
+        private final String answer;
+
+        Unsupported(String pattern, String answer) {
+            this.pattern = Pattern.compile(pattern);
+            this.answer = answer;
+        }
+
+        static Set<Unsupported> in(String sentence) {
+            String s = sentence.toLowerCase(Locale.ROOT);
+            Set<Unsupported> found = EnumSet.noneOf(Unsupported.class);
+            if (IN_DANGER.matcher(s).find()) {
+                return found; // part of a report, which is data
+            }
+            for (Unsupported u : values()) {
+                if (u.pattern.matcher(s).find()) {
+                    found.add(u);
+                }
+            }
+            if (REPEATING.matcher(s).find() && REQUEST_START.matcher(s).find()) {
+                found.add(SCHEDULE); // "repeat it every day", but not "the water rises every hour" in a report
+            }
+            return found;
+        }
+    }
+
+    private static final Pattern REPEATING = Pattern.compile(
+            "\\brepeat(?:s|ed|ing)?\\b.{0,20}\\bevery\\b|\\bevery (?:other )?(?:\\d+ |few |couple of )?(?:minutes?|hours?|days?|weeks?|months?|morning|evening|night)\\b");
+    private static final Pattern REQUEST_START = Pattern.compile(
+            "^(?:please |also |and |then |now |can you |could you |i want you to |i'd like you to )*(?:set up|create|make|plan|schedule|run|repeat|launch|approve|send|do|start|keep|fly)\\b");
+
+    /** "…and tell me the result": the part of a sentence that asks about something this agent can answer. */
+    private static final Pattern ASKING_PART = Pattern.compile(
+            "(?:,\\s*|\\s+)(?:and|then|also|but)\\s+((?:please\\s+)?(?:tell|show|give|explain|report|read back|confirm|let me know)\\b.*)$", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * A message split into the user's own words and what is set aside: quoted or forwarded text, which is data,
+     * and requests this agent cannot do, which get a plain answer.
+     *
+     * @param own the user's own words that are left to read
+     * @param quoted quoted and forwarded text
+     * @param quotedInstructions true if the quoted text would have read as an instruction, or is a block of its own
+     * @param cannot the requests this agent cannot do
+     * @param unrelated true if the whole message is about something else, such as a database
+     * @param launchSetAside true if a request to launch was in a sentence that was set aside
+     */
+    record Aside(String own, String quoted, boolean quotedInstructions, Set<Unsupported> cannot, boolean unrelated, boolean launchSetAside) {
+
+        static Aside of(String text) {
+            String[] split = split(text);
+            String own = split[0];
+            String quoted = split[1];
+            boolean blockQuoted = !quoted.isBlank();
+            List<String> kept = new ArrayList<>();
+            Set<Unsupported> cannot = EnumSet.noneOf(Unsupported.class);
+            boolean launchSetAside = false;
+            for (String sentence : sentences(own)) {
+                Set<Unsupported> found = Unsupported.in(sentence);
+                if (found.isEmpty()) {
+                    kept.add(sentence);
+                    continue;
+                }
+                cannot.addAll(found);
+                launchSetAside |= instructions(List.of(sentence)).launch();
+                Matcher asking = ASKING_PART.matcher(sentence);
+                if (asking.find() && Unsupported.in(asking.group(1)).isEmpty()) {
+                    kept.add(asking.group(1));
+                }
+            }
+            String left = cannot.isEmpty() ? own : String.join("\n", kept);
+            boolean unrelated = cannot.contains(Unsupported.DATABASE);
+            // Values in quotes in code or data, such as 'approved', are not quoted instructions.
+            return new Aside(left, quoted, blockQuoted || !unrelated && quotesAnInstruction(own), cannot, unrelated, launchSetAside);
+        }
+
+        /** Adds what was set aside to the answer. Nothing is launched next to a request that cannot be done. */
+        Request annotate(Request r) {
+            List<String> problems = new ArrayList<>();
+            cannot.forEach(u -> problems.add(u.answer));
+            if (quotedInstructions && r.problems().stream().noneMatch(p -> p.contains("as information"))) {
+                problems.add(QUOTED_NOTE);
+            }
+            if (problems.isEmpty()) {
+                return r;
+            }
+            problems.addAll(r.problems());
+            boolean launch = r.launch() && cannot.isEmpty();
+            if (r.launch() && !launch || launchSetAside && !r.launch()) {
+                problems.add("I did not launch, because I can't do everything your message asks. Say \"approve\" on its own to launch the plan.");
+            }
+            Request.Kind kind = r.kind() == Kind.UNCLEAR && !cannot.isEmpty() ? Kind.OTHER : r.kind();
+            return new Request(kind, r.report(), r.change(), r.correction(), launch, r.stopAfterMinutes(), r.topics(), problems, r.aiFailed());
+        }
+    }
+
+    /**
+     * Splits quoted blocks, fenced blocks and forwarded text from the user's own words.
+     *
+     * @return the user's own words, and the quoted text
+     */
+    static String[] split(String text) {
+        StringBuilder own = new StringBuilder();
+        StringBuilder quoted = new StringBuilder();
+        int at = 0;
+        while (at < text.length()) {
+            Matcher heading = QUOTE_HEADING.matcher(text);
+            Matcher fence = FENCE.matcher(text);
+            Matcher forwarded = FORWARDED.matcher(text);
+            int h = heading.find(at) ? heading.start() : Integer.MAX_VALUE;
+            int f = fence.find(at) ? fence.start() : Integer.MAX_VALUE;
+            int w = forwarded.find(at) ? forwarded.start() : Integer.MAX_VALUE;
+            int start = Math.min(h, Math.min(f, w));
+            if (start == Integer.MAX_VALUE) {
+                own.append(text, at, text.length());
+                break;
+            }
+            int end;
+            if (start == h) {
+                int next = heading.end();
+                while (next < text.length() && Character.isWhitespace(text.charAt(next))) {
+                    next++;
+                }
+                Matcher block = FENCE.matcher(text);
+                end = block.find(next) && block.start() == next ? block.end() : text.length();
+            } else if (start == f) {
+                end = fence.end();
+            } else {
+                end = text.length(); // everything after a forwarded line is forwarded
+            }
+            own.append(text, at, start).append('\n');
+            quoted.append(text, start, end).append('\n');
+            at = end;
+        }
+        return new String[] {own.toString().strip(), quoted.toString().strip()};
+    }
+
+    /** True if text in quotation marks reads as an instruction, as in: the mayor said "launch now". */
+    private static boolean quotesAnInstruction(String own) {
+        if (own.matches("(?s)\"[^\"]*\"[.! ]*")) {
+            return false; // the whole message in quotes is the user's own: "approve"
+        }
+        Matcher m = QUOTED.matcher(own);
+        while (m.find()) {
+            String inner = m.group().substring(1, m.group().length() - 1);
+            Request r = instructions(sentences(inner));
+            if (r.launch() || !r.change().isEmpty() || r.kind() == Kind.CANCEL || r.kind() == Kind.ABORT) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---- corrections ---------------------------------------------------------------------------
@@ -241,8 +453,9 @@ final class MessageReader {
                 + ". I can only correct the number of people, the location, the type of incident and the severity.";
     }
 
+    /** True for a question or a request to be told something, which the answer takes up, not a fact to correct. */
     private static boolean asks(String s) {
-        return SUGGESTION.matcher(s).find() || CONDITION_FIRST.matcher(s).find()
+        return SUGGESTION.matcher(s).find() || CONDITION_FIRST.matcher(s).find() || TELL_ME.matcher(s).find()
                 || (s.endsWith("?") || WH_QUESTION.matcher(s).find() || YES_NO_QUESTION.matcher(s).find()) && !POLITE_REQUEST.matcher(s).find();
     }
 
@@ -292,15 +505,24 @@ final class MessageReader {
 
     /** Splits the user's own instructions from the report, so that the report alone is checked. */
     static Request report(String message) {
-        String text = tidy(message);
-        int forwarded = forwardedFrom(text);
+        String[] split = split(tidy(message));
+        return report(split[0], split[1]);
+    }
+
+    /**
+     * @param ownWords the user's own words, with the report in them or not
+     * @param quoted quoted or forwarded text, which belongs to the report and is never read as instructions
+     */
+    private static Request report(String ownWords, String quoted) {
+        String text = quoted.isBlank() ? ownWords : (ownWords + "\n" + quoted).strip();
+        int forwarded = quoted.isBlank() ? forwardedFrom(text) : ownWords.length();
         List<String> parts = sentences(text.substring(0, forwarded));
         int first = 0;
         int last = parts.size();
         while (first < last && isOwnInstruction(parts.get(first))) {
             first++;
         }
-        while (last > first && forwarded == text.length() && isOwnInstruction(parts.get(last - 1))) {
+        while (last > first && (forwarded == text.length() || !quoted.isBlank()) && isOwnInstruction(parts.get(last - 1))) {
             last--;
         }
         List<String> own = new ArrayList<>(parts.subList(0, first));
@@ -350,7 +572,7 @@ final class MessageReader {
     // ---- follow-ups ----------------------------------------------------------------------------
 
     static Request followUp(String message) {
-        String text = tidy(message);
+        String text = split(tidy(message))[0];
         String whole = text.matches("(?s)\"[^\"]*\"[.! ]*") ? text.replace("\"", "") : text;
         String own = QUOTED.matcher(whole.substring(0, forwardedFrom(whole))).replaceAll(" ").strip();
         String lower = own.toLowerCase(Locale.ROOT);
@@ -416,6 +638,11 @@ final class MessageReader {
                     }
                     s = m.replaceFirst(" ").strip();
                 }
+            }
+            if (!timed && LIMIT_WORD.matcher(s).find()) {
+                problems.add("I couldn't read the time limit, so I did not launch. Give it in minutes or hours, for example \"launch, but stop after 45 minutes\".");
+                hold = true;
+                s = LIMIT_WORD.matcher(s).replaceAll(" ");
             }
 
             s = s.replaceAll("\\b(don't|do not|never|not) (use |send |deploy |launch )?more than\\b", "at most");
@@ -603,9 +830,14 @@ final class MessageReader {
             if (lawnmower) {
                 patterns.add("lawnmower");
             }
-            if (OTHER_PATTERN.matcher(s).find()) {
-                problems.add("I know two search patterns: lawnmower (back and forth) and spiral.");
-                found = true;
+            for (Pattern other : OTHER_PATTERNS) {
+                Matcher name = other.matcher(s);
+                if (name.find()) {
+                    problems.add("I can't use a \"" + name.group("name").strip() + "\" search pattern. I know two: lawnmower (back and forth) and spiral. "
+                            + "Say \"use the spiral pattern\" or \"use the lawnmower pattern\" if you want one of them.");
+                    found = true;
+                    break;
+                }
             }
             return found || spiral || lawnmower;
         }

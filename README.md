@@ -571,7 +571,7 @@ mvn test                                   # run every test
 mvn test -Dtest=RescueFlowTest             # run one test class
 ```
 
-There are 652 automated tests (JUnit 5). They use the mock AI and an in-memory or temporary database, so they need no
+There are 695 automated tests (JUnit 5). They use the mock AI and an in-memory or temporary database, so they need no
 key and no network. `mvn package` runs them too and builds the jar only if they all pass.
 
 | Area | What is tested |
